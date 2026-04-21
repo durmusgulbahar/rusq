@@ -1,10 +1,11 @@
 # Cargo.toml (Root)
 [workspace]
 members = [
-    "rusq_core",      # IR Katmanı (LLVM Middle-end)
-    "rusq_qasm",      # Backend (Code Generation)
-    "rusq_cli", 
-    "rusq_sim",       # Frontend (Kullanıcı Arabirimi / Demo)
+    "rusq_core",        # IR layer
+    "rusq_sim",         # Statevector simulator
+    "rusq_qasm",        # OpenQASM 3.0 backend
+    "rusq_transpile",   # Transpiler: layout, routing, optimization passes
+    "rusq_cli",         # Demo / integration tests
 ]
 
 resolver = "2"

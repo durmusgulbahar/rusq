@@ -4,6 +4,7 @@ use num_complex::Complex64;
 use std::collections::HashMap;
 use std::f64::consts::FRAC_1_SQRT_2;
 use rand::Rng;
+use rayon::prelude::*;
 
 // ─── SimulationResult ─────────────────────────────────────────────────────
 
@@ -50,31 +51,49 @@ impl SimulationResult {
 pub struct StatevectorSimulator;
 
 impl StatevectorSimulator {
-    /// Run the circuit `shots` times and return measurement statistics.
+    /// Run the circuit `shots` times in parallel and return measurement statistics.
     ///
-    /// Each shot starts from |0…0⟩, executes all instructions (including noise
-    /// and mid-circuit measurements), then records the classical register state
-    /// as a bit string in the result counts.
+    /// Each shot is independent: it starts from |0…0⟩, executes all instructions
+    /// (including noise and mid-circuit measurements) with its own thread-local RNG,
+    /// then records the classical register state as a bit string.
+    ///
+    /// Shots are distributed across all available CPU cores via Rayon.
     pub fn run(&self, circuit: &QuantumCircuit, shots: usize) -> SimulationResult {
-        let mut counts: HashMap<String, usize> = HashMap::new();
+        // Each Rayon thread folds into a local HashMap, then we merge all maps.
+        let counts: HashMap<String, usize> = (0..shots)
+            .into_par_iter()
+            .fold(
+                HashMap::new,
+                |mut local_counts, _| {
+                    let size = 1 << circuit.num_qubits;
+                    let mut state = Array1::<Complex64>::zeros(size);
+                    state[0] = Complex64::new(1.0, 0.0);
+                    let mut classical_store = vec![0u8; circuit.num_bits];
+                    // thread_rng() is thread-local — safe and fast with Rayon
+                    let mut rng = rand::thread_rng();
 
-        for _ in 0..shots {
-            let size = 1 << circuit.num_qubits;
-            let mut state = Array1::<Complex64>::zeros(size);
-            state[0] = Complex64::new(1.0, 0.0);
-            let mut classical_store = vec![0u8; circuit.num_bits];
-            let mut rng = rand::thread_rng();
+                    self.execute_instructions(
+                        &circuit.instructions,
+                        &mut state,
+                        &mut classical_store,
+                        &mut rng,
+                    );
 
-            self.execute_instructions(
-                &circuit.instructions,
-                &mut state,
-                &mut classical_store,
-                &mut rng,
+                    let bitstring: String =
+                        classical_store.iter().map(|b| b.to_string()).collect();
+                    *local_counts.entry(bitstring).or_insert(0) += 1;
+                    local_counts
+                },
+            )
+            .reduce(
+                HashMap::new,
+                |mut a, b| {
+                    for (k, v) in b {
+                        *a.entry(k).or_insert(0) += v;
+                    }
+                    a
+                },
             );
-
-            let bitstring: String = classical_store.iter().map(|b| b.to_string()).collect();
-            *counts.entry(bitstring).or_insert(0) += 1;
-        }
 
         SimulationResult { counts, shots, num_bits: circuit.num_bits }
     }

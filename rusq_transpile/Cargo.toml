@@ -1,0 +1,7 @@
+[package]
+name = "rusq_transpile"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rusq_core = { path = "../rusq_core" }

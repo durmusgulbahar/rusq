@@ -28,9 +28,7 @@ Measurement counts (top outcomes):
   syndrome=10 data=111 :   50  (5.0%)
   syndrome=01 data=111 :   45  (4.5%)
 
-
 100000 SHOT
-
 
 > Noise Model: Depolarizing (p=0.50)
 > Shots: 100000
@@ -60,11 +58,7 @@ Measurement counts (top outcomes):
   syndrome=10 data=111 : 4762  (4.8%)
   syndrome=11 data=111 : 4708  (4.7%)
 
-
-
 1.000.000 SHOT"
-
-
 
 > Noise Model: Depolarizing (p=0.50)
 > Shots: 1000000
@@ -94,10 +88,7 @@ Measurement counts (top outcomes):
   syndrome=11 data=111 : 47055  (4.7%)
   syndrome=01 data=111 : 46910  (4.7%)"
 
-
 ---
-
-
 
 === RUSQ 3-Qubit Repetition Code QEC Demo ===
 
@@ -128,9 +119,7 @@ Measurement counts (top outcomes):
   syndrome=11 data=111 :   44  (4.4%)
   syndrome=01 data=111 :   40  (4.0%)
 
-
 100000 SHOT
-
 
 === SÜRE ÖLÇÜM SONUÇLARI ===
 Rust (rusq) net simülasyon süresi: 3.2594 saniye
@@ -153,9 +142,7 @@ Measurement counts (top outcomes):
   syndrome=11 data=111 : 4870  (4.9%)
   syndrome=10 data=111 : 4660  (4.7%)
 
-
 1.000.000 SHOTS
-
 
 Rust (rusq) net simülasyon süresi: 32.6984 saniye
 
@@ -177,6 +164,30 @@ Measurement counts (top outcomes):
   syndrome=11 data=111 : 46831  (4.7%)
   syndrome=10 data=111 : 46773  (4.7%)
 
+
+AFTER RAYON:
+
+
+=== SÜRE ÖLÇÜM SONUÇLARI ===
+Rust (rusq) net simülasyon süresi: 6.4679 saniye
+
+=== RESULTS ===
+Total shots:             1000000
+Corrected (success):     843955
+Failed:                  156045
+Physical error rate (p): 0.3750
+Logical error rate (PL): 0.1560
+
+[SUCCESS] QEC works — logical error < physical error.
+  (Theory: 3-qubit code reduces p=0.10 to ~3p^2 = 0.030)
+
+Measurement counts (top outcomes):
+  syndrome=00 data=000 : 422912  (42.3%)
+  syndrome=10 data=000 : 140539  (14.1%)
+  syndrome=01 data=000 : 140468  (14.0%)
+  syndrome=11 data=000 : 140036  (14.0%)
+  syndrome=10 data=111 : 46917  (4.7%)
+  syndrome=01 data=111 : 46768  (4.7%)
 
 ### 2. Performans Analizi: Rusq vs. Python Hantallığı
 

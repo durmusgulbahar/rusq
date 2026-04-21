@@ -7,4 +7,5 @@ edition = "2024"
 rusq_core = { path = "../rusq_core" }
 ndarray = "0.15"
 num-complex = "0.4"
-rand = "0.8" 
+rand = "0.8"
+rayon = "1.10"
