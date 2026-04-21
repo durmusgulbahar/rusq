@@ -1,0 +1,9 @@
+[package]
+name = "rusq_cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rusq_core = { path = "../rusq_core" }
+rusq_qasm = { path = "../rusq_qasm" }
+rusq_sim = { path = "../rusq_sim" } 

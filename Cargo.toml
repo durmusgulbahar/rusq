@@ -1,0 +1,10 @@
+# Cargo.toml (Root)
+[workspace]
+members = [
+    "rusq_core",      # IR Katmanı (LLVM Middle-end)
+    "rusq_qasm",      # Backend (Code Generation)
+    "rusq_cli", 
+    "rusq_sim",       # Frontend (Kullanıcı Arabirimi / Demo)
+]
+
+resolver = "2"

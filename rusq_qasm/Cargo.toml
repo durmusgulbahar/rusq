@@ -1,0 +1,7 @@
+[package]
+name = "rusq_qasm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rusq_core = { path = "../rusq_core" }

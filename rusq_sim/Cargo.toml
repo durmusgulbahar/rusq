@@ -1,0 +1,10 @@
+[package]
+name = "rusq_sim"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rusq_core = { path = "../rusq_core" }
+ndarray = "0.15"
+num-complex = "0.4"
+rand = "0.8" 
