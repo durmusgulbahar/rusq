@@ -1,0 +1,16 @@
+[package]
+name = "rusq_providers"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rusq_core = { path = "../rusq_core" }
+rusq_sim  = { path = "../rusq_sim" }
+rusq_qasm = { path = "../rusq_qasm" }
+reqwest   = { version = "0.12", features = ["blocking", "json"] }
+serde     = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+rusq_algorithms = { path = "../rusq_algorithms" }

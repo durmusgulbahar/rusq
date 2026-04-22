@@ -98,6 +98,7 @@ fn translate_gate(gate: &Gate, level: usize, ctx: &QuantumCircuit) -> Result<Str
         // --- Multi-Qubit Gates ---
         Gate::CX(c, t)   => Ok(format!("{}cx {}, {};",   prefix, resolve_qubit(c.0, ctx), resolve_qubit(t.0, ctx))),
         Gate::CZ(c, t)   => Ok(format!("{}cz {}, {};",   prefix, resolve_qubit(c.0, ctx), resolve_qubit(t.0, ctx))),
+        Gate::CP(c, t, e) => Ok(format!("{}cp({}) {}, {};", prefix, e, resolve_qubit(c.0, ctx), resolve_qubit(t.0, ctx))),
         Gate::SWAP(a, b) => Ok(format!("{}swap {}, {};", prefix, resolve_qubit(a.0, ctx), resolve_qubit(b.0, ctx))),
         Gate::CCX(c1, c2, t) => Ok(format!(
             "{}ccx {}, {}, {};",

@@ -313,6 +313,7 @@ fn remap_gate(gate: &Gate, v_to_p: &[usize]) -> Gate {
         Gate::PhaseFlip(q, pr)         => Gate::PhaseFlip(p(q), *pr),
         Gate::CX(c, t)       => Gate::CX(p(c), p(t)),
         Gate::CZ(c, t)       => Gate::CZ(p(c), p(t)),
+        Gate::CP(c, t, e)    => Gate::CP(p(c), p(t), e.clone()),
         Gate::SWAP(a, b)     => Gate::SWAP(p(a), p(b)),
         Gate::CCX(c1, c2, t) => Gate::CCX(p(c1), p(c2), p(t)),
         Gate::If { condition, then_branch } => Gate::If {

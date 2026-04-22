@@ -5,6 +5,8 @@ members = [
     "rusq_sim",         # Statevector simulator
     "rusq_qasm",        # OpenQASM 3.0 backend
     "rusq_transpile",   # Transpiler: layout, routing, optimization passes
+    "rusq_algorithms",  # QFT, Grover, QAOA and other quantum algorithms
+    "rusq_providers",   # Cloud & local hardware backends (IBM Quantum, local sim)
     "rusq_cli",         # Demo / integration tests
 ]
 

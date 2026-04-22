@@ -1,3 +1,6 @@
+pub mod dm;
+pub use dm::{DensityMatrix, DensityMatrixSimulator};
+
 use rusq_core::{QuantumCircuit, Gate};
 use ndarray::Array1;
 use num_complex::Complex64;
@@ -154,6 +157,15 @@ impl StatevectorSimulator {
                 // --- Multi-Qubit Gates ---
                 Gate::CX(c, t)       => self.apply_cx(state, c.0, t.0),
                 Gate::CZ(c, t)       => self.apply_cz(state, c.0, t.0),
+                Gate::CP(c, t, expr) => {
+                    let phase = Complex64::from_polar(1.0, expr.to_f64());
+                    let size = state.len();
+                    for i in 0..size {
+                        if (i >> c.0) & 1 == 1 && (i >> t.0) & 1 == 1 {
+                            state[i] *= phase;
+                        }
+                    }
+                }
                 Gate::SWAP(a, b)     => self.apply_swap(state, a.0, b.0),
                 Gate::CCX(c1, c2, t) => self.apply_ccx(state, c1.0, c2.0, t.0),
 

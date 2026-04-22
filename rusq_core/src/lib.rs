@@ -1,7 +1,9 @@
 pub mod optimization;
 pub mod error;
+pub mod draw;
 
 pub use error::RusqError;
+pub use draw::draw as draw_circuit;
 
 use std::collections::HashMap;
 
@@ -123,6 +125,8 @@ pub enum Gate {
     CX(VirtualQubit, VirtualQubit),   // CNOT: (control, target)
     CZ(VirtualQubit, VirtualQubit),
     SWAP(VirtualQubit, VirtualQubit),
+    /// Controlled-phase gate: applies e^{iθ} to |11⟩. (control, target, angle)
+    CP(VirtualQubit, VirtualQubit, ParameterExpr),
 
     // --- Three-Qubit Gates ---
     CCX(VirtualQubit, VirtualQubit, VirtualQubit), // Toffoli
@@ -262,6 +266,10 @@ impl QuantumCircuit {
     pub fn cz(&mut self, control: usize, target: usize) {
         self.add_gate(Gate::CZ(VirtualQubit(control), VirtualQubit(target)));
     }
+    /// Controlled-phase: applies e^{iθ} to |11⟩. Accepts f64 or Parameter.
+    pub fn cp(&mut self, control: usize, target: usize, theta: impl IntoParamExpr) {
+        self.add_gate(Gate::CP(VirtualQubit(control), VirtualQubit(target), theta.into_param_expr()));
+    }
     pub fn swap(&mut self, q1: usize, q2: usize) {
         self.add_gate(Gate::SWAP(VirtualQubit(q1), VirtualQubit(q2)));
     }
@@ -348,7 +356,8 @@ impl QuantumCircuit {
                 match gate {
                     Gate::RX(_, ParameterExpr::Param(p))
                     | Gate::RY(_, ParameterExpr::Param(p))
-                    | Gate::RZ(_, ParameterExpr::Param(p)) => {
+                    | Gate::RZ(_, ParameterExpr::Param(p))
+                    | Gate::CP(_, _, ParameterExpr::Param(p)) => {
                         if !out.contains(p) { out.push(p.clone()); }
                     }
                     Gate::If { then_branch, .. } => collect(then_branch, out),
@@ -376,6 +385,7 @@ impl QuantumCircuit {
                 Gate::RX(q, expr) => Ok(Gate::RX(*q, expr.substitute(map)?)),
                 Gate::RY(q, expr) => Ok(Gate::RY(*q, expr.substitute(map)?)),
                 Gate::RZ(q, expr) => Ok(Gate::RZ(*q, expr.substitute(map)?)),
+                Gate::CP(c, t, expr) => Ok(Gate::CP(*c, *t, expr.substitute(map)?)),
                 Gate::If { condition, then_branch } => {
                     let bound = then_branch
                         .iter()
@@ -395,6 +405,14 @@ impl QuantumCircuit {
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(result)
+    }
+
+    /// Return an ASCII diagram of the circuit as a `String`.
+    ///
+    /// Qubit wires use `─`, classical wires use `═`.
+    /// Multi-qubit gate spans are connected with `│`.
+    pub fn draw(&self) -> String {
+        crate::draw::draw(self)
     }
 }
 
