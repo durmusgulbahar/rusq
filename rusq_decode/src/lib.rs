@@ -26,7 +26,7 @@
 pub mod matching;
 
 pub use matching::{Matching, MergeStrategy};
-use rusq_stab::DetectorSamples;
+use rusq_stab::{BATCH_SHOTS, Circuit, DetectorSamples, sample_detectors_range};
 
 /// A decoder: detection events of one shot in, predicted observable flips out.
 pub trait Decoder {
@@ -114,4 +114,38 @@ fn count_mismatches(predictions: &[u64], samples: &DetectorSamples) -> u64 {
     let mut errors = 0;
     samples.for_each_shot(|shot, _, actual| errors += (predictions[shot] != actual) as u64);
     errors
+}
+
+/// Samples `shots` shots of `circuit`, the same shots as
+/// `rusq_stab::sample_detectors(circuit, shots, seed)`, and counts the logical errors of
+/// `decoder` on them. Works batch by batch on `threads` threads, so memory stays at one
+/// batch of [`BATCH_SHOTS`] shots per thread however many shots are asked for.
+pub fn sample_and_count_logical_errors<D: Decoder + Clone + Send>(
+    decoder: &D,
+    circuit: &Circuit,
+    shots: usize,
+    seed: u64,
+    threads: usize,
+) -> Result<u64, String> {
+    let batches = shots.div_ceil(BATCH_SHOTS);
+    let threads = threads.clamp(1, batches.max(1));
+    let counts: Vec<Result<u64, String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|t| {
+                let mut d = decoder.clone();
+                scope.spawn(move || {
+                    let mut errors = 0;
+                    for b in (t..batches).step_by(threads) {
+                        let start = b * BATCH_SHOTS;
+                        let range = start..(start + BATCH_SHOTS).min(shots);
+                        let samples = sample_detectors_range(circuit, range, seed)?;
+                        errors += count_logical_errors(&mut d, &samples)?;
+                    }
+                    Ok(errors)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    counts.into_iter().sum()
 }

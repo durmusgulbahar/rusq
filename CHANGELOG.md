@@ -12,6 +12,9 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 - `rusq_decode`: `Decoder` trait and `Matching`, a Rust port of PyMatching 2's sparse
   blossom with the same predictions and weights as PyMatching 2.4; batch and threaded
   decoding of sampled detection events.
+- Streaming sample + decode (`sample_and_count_logical_errors`), batch-aligned and
+  threaded detector sampling (`sample_detectors_range`, `sample_detectors_parallel`),
+  and pipeline time/memory benchmarks against Stim, PyMatching and Aer.
 - `QuantumCircuit::validate()` and `Gate::qubits()`; `RusqError::DuplicateQubit`.
   Simulators, QASM export, the router and the IBM provider reject invalid circuits
   with a clear message.

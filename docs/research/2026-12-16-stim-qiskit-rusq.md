@@ -580,7 +580,14 @@ only Stim proves "same as Stim"; matching both is evidence of being right.
      ~3.8x on 4 performance cores.
    - Qiskit: none (no decoders in Qiskit).
 6. Measurement and speed: memory/time vs Stim and PyMatching (and Aer as in the rep3
-   test), then threads, then NEON/AVX2.
+   test), then threads, then NEON/AVX2. **Measurements and threads: done.**
+   NEON/AVX2 is deferred (sampling is ~13% of the d=21 pipeline).
+   - **Sample + decode:** 1.2–1.9x faster than Stim + PyMatching and 8–55x less
+     memory on one thread; 4.6–6.2x faster on 8 threads.
+   - **Streaming:** threaded sample + decode streams batch by batch.
+   - **Aer:** its stabilizer method is about 3,000x slower. Its detector-event means
+     agree with the exact value from the DEM.
+   - **Qiskit:** Aer is the second oracle for sampling (`benchmarks/pipeline/aer.py`).
 7. Loop folding; code generators incl. qLDPC; qLDPC decoders (IBM `relay-bp`, BP+OSD);
    correlated/hypergraph matching; leakage.
    - Qiskit: gross / bivariate-bicycle code targets (MIR, `Target`).

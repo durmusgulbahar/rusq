@@ -13,10 +13,13 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use rusq_decode::{
     Matching, MergeStrategy, count_logical_errors, count_logical_errors_parallel, decode_samples,
-    decode_samples_parallel,
+    decode_samples_parallel, sample_and_count_logical_errors,
 };
 use rusq_stab::dem::OBSERVABLE_BIT;
-use rusq_stab::{Circuit, Dem, DemInstruction, DemOptions, detector_error_model, sample_detectors};
+use rusq_stab::{
+    Circuit, Dem, DemInstruction, DemOptions, detector_error_model, sample_detectors,
+    sample_detectors_parallel,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -482,4 +485,28 @@ fn parallel_decoding_does_not_depend_on_threads() {
     tiny.add_edge(0, 1, &[], 1.0, None, MergeStrategy::Disallow)
         .unwrap();
     assert!(decode_samples_parallel(&tiny, &samples, 4).is_err());
+}
+
+#[test]
+fn parallel_and_streaming_sampling_give_the_same_shots() {
+    let fixture = load();
+    let curve = &fixture.curves[3]; // surface code d=3, p=0.01
+    let circuit = Circuit::from_stim_str(&curve.circuit).unwrap();
+    let opts = DemOptions {
+        decompose_errors: true,
+        ..DemOptions::default()
+    };
+    let mut m = Matching::from_dem(&detector_error_model(&circuit, &opts).unwrap()).unwrap();
+    m.prepare().unwrap();
+    for shots in [0, 1, 1000, 1024, 5000, 3 * 1024 + 7] {
+        let full = sample_detectors(&circuit, shots, 21).unwrap();
+        let errors = count_logical_errors(&mut m.clone(), &full).unwrap();
+        for threads in [1, 2, 3, 8] {
+            let parallel = sample_detectors_parallel(&circuit, shots, 21, threads).unwrap();
+            assert!(parallel == full, "shots {shots}, threads {threads}");
+            let streamed =
+                sample_and_count_logical_errors(&m, &circuit, shots, 21, threads).unwrap();
+            assert_eq!(streamed, errors, "shots {shots}, threads {threads}");
+        }
+    }
 }

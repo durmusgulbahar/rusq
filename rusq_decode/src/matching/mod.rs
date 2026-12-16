@@ -20,6 +20,7 @@ use flooder::{NONE, Solver};
 use rusq_stab::Dem;
 use rusq_stab::dem::{DemInstruction, OBSERVABLE_BIT, SEPARATOR};
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 /// The largest absolute edge weight (PyMatching's `MAX_USER_EDGE_WEIGHT`).
 pub const MAX_EDGE_WEIGHT: f64 = ((1u32 << 24) - 1) as f64;
@@ -65,15 +66,25 @@ fn valid_probability(p: f64) -> bool {
 }
 
 /// A matching graph and its decoder.
+///
+/// Cloning is cheap in memory: clones share the graph (copied only when a clone changes
+/// it) and each gets its own decoder state, so one clone per thread is the way to decode
+/// in parallel.
 #[derive(Clone, Default)]
 pub struct Matching {
+    graph: Arc<Graph>,
+    solver: Option<Solver>,
+}
+
+/// The graph as the user built it (PyMatching's `UserGraph`).
+#[derive(Clone, Default)]
+struct Graph {
     num_nodes: usize,
     num_observables: usize,
     edges: Vec<UserEdge>,
     index: HashMap<(usize, usize), usize>,
     boundary: BTreeSet<usize>,
     ignored_hyperedges: usize,
-    solver: Option<Solver>,
 }
 
 impl Matching {
@@ -87,7 +98,7 @@ impl Matching {
     /// more than two detectors in a part are ignored, as PyMatching does
     /// ([`Matching::ignored_hyperedges`] counts them): decompose them first.
     pub fn from_dem(dem: &Dem) -> Result<Matching, String> {
-        let mut m = Matching::new();
+        let mut m = Graph::default();
         let (mut num_detectors, mut num_observables, mut shift) = (0u64, 0u64, 0u64);
         let mut dets = Vec::new();
         let mut obs = Vec::new();
@@ -132,27 +143,10 @@ impl Matching {
         }
         m.num_nodes = m.num_nodes.max(num_detectors as usize);
         m.num_observables = m.num_observables.max(num_observables as usize);
-        Ok(m)
-    }
-
-    fn add_dem_error(&mut self, p: f64, dets: &[usize], obs: &[usize]) -> Result<(), String> {
-        let w = ((1.0 - p) / p).ln();
-        match dets.len() {
-            1 => self.add_boundary_edge(dets[0], obs, w, Some(p), MergeStrategy::Independent),
-            2 => self.add_edge(
-                dets[0],
-                dets[1],
-                obs,
-                w,
-                Some(p),
-                MergeStrategy::Independent,
-            ),
-            0 => Ok(()),
-            _ => {
-                self.ignored_hyperedges += 1;
-                Ok(())
-            }
-        }
+        Ok(Matching {
+            graph: Arc::new(m),
+            solver: None,
+        })
     }
 
     /// Adds the edge `(u, v)`. `observables` are the observables it flips; `probability`
@@ -167,7 +161,8 @@ impl Matching {
         probability: Option<f64>,
         merge: MergeStrategy,
     ) -> Result<(), String> {
-        self.add(u, v, observables, weight, probability, merge)
+        self.solver = None;
+        Arc::make_mut(&mut self.graph).add(u, v, observables, weight, probability, merge)
     }
 
     /// Adds an edge from `u` to the boundary.
@@ -179,7 +174,195 @@ impl Matching {
         probability: Option<f64>,
         merge: MergeStrategy,
     ) -> Result<(), String> {
-        self.add(u, BOUNDARY, observables, weight, probability, merge)
+        self.solver = None;
+        Arc::make_mut(&mut self.graph).add(u, BOUNDARY, observables, weight, probability, merge)
+    }
+
+    /// Marks nodes as boundary nodes: detection events on them are ignored, and edges
+    /// to them become boundary edges.
+    pub fn set_boundary_nodes(&mut self, nodes: &[usize]) {
+        let g = Arc::make_mut(&mut self.graph);
+        g.boundary = nodes.iter().copied().collect();
+        if let Some(&max) = g.boundary.iter().next_back() {
+            g.num_nodes = g.num_nodes.max(max + 1);
+        }
+        self.solver = None;
+    }
+
+    pub fn num_nodes(&self) -> usize {
+        self.graph.num_nodes
+    }
+    pub fn num_detectors(&self) -> usize {
+        self.graph.num_nodes - self.graph.boundary.len()
+    }
+    pub fn num_observables(&self) -> usize {
+        self.graph.num_observables
+    }
+    pub fn num_edges(&self) -> usize {
+        self.graph.edges.len()
+    }
+    /// The edge `(u, v)`, or `(u, boundary)` if `v` is `None`: its weight, error
+    /// probability (`None` if not given) and observables.
+    pub fn edge(&self, u: usize, v: Option<usize>) -> Option<(f64, Option<f64>, &[usize])> {
+        let key = v.map_or((u, BOUNDARY), |v| (u.min(v), u.max(v)));
+        let e = &self.graph.edges[*self.graph.index.get(&key)?];
+        let p = valid_probability(e.probability).then_some(e.probability);
+        Some((e.weight, p, &e.observables))
+    }
+
+    /// Error parts with more than two detectors left out by [`Matching::from_dem`].
+    pub fn ignored_hyperedges(&self) -> usize {
+        self.graph.ignored_hyperedges
+    }
+
+    fn is_boundary(&self, n: usize) -> bool {
+        n == BOUNDARY || self.graph.boundary.contains(&n)
+    }
+
+    /// PyMatching's `get_edge_weight_normalising_constant`.
+    fn normalising_constant(&self) -> Result<f64, String> {
+        let mut max_abs: f64 = 0.0;
+        let mut all_integral = true;
+        for e in &self.graph.edges {
+            max_abs = max_abs.max(e.weight.abs());
+            all_integral &= e.weight.round() == e.weight;
+        }
+        if max_abs > MAX_EDGE_WEIGHT {
+            return Err(format!(
+                "maximum absolute edge weight of {MAX_EDGE_WEIGHT} exceeded."
+            ));
+        }
+        Ok(if all_integral {
+            1.0
+        } else {
+            MAX_EDGE_WEIGHT / max_abs
+        })
+    }
+
+    /// Builds the decoder (PyMatching's `to_matching_graph` + `Mwpm`).
+    fn build(&self) -> Result<Solver, String> {
+        if self.graph.num_observables > 64 {
+            return Err(format!(
+                "{} observables: more than 64 is not supported yet",
+                self.graph.num_observables
+            ));
+        }
+        let n = self.graph.num_nodes;
+        let nc = self.normalising_constant()?;
+        let mut adjacency: Vec<Vec<(u32, u32, u64)>> = vec![Vec::new(); n];
+        let mut negative_events = BTreeSet::new();
+        let mut negative_obs = BTreeSet::new();
+        let mut negative_sum: i64 = 0;
+        let toggle = |set: &mut BTreeSet<usize>, x: usize| {
+            if !set.remove(&x) {
+                set.insert(x);
+            }
+        };
+        let mask = |obs: &[usize]| obs.iter().fold(0u64, |m, &k| m ^ (1u64 << k));
+        let mut boundary_edges: Vec<Option<(i32, &[usize])>> = vec![None; n];
+        for e in &self.graph.edges {
+            let w = (e.weight * nc).round() as i32 * 2;
+            let (b1, b2) = (self.is_boundary(e.u), self.is_boundary(e.v));
+            let single = match (b1, b2) {
+                (false, true) => Some(e.u),
+                (true, false) => Some(e.v),
+                (false, false) => None,
+                (true, true) => continue,
+            };
+            if let Some(u) = single {
+                if boundary_edges[u].is_none_or(|(old, _)| old > w) {
+                    boundary_edges[u] = Some((w, &e.observables));
+                }
+                continue;
+            }
+            if w < 0 {
+                e.observables
+                    .iter()
+                    .for_each(|&k| toggle(&mut negative_obs, k));
+                toggle(&mut negative_events, e.u);
+                toggle(&mut negative_events, e.v);
+                negative_sum += w as i64;
+            }
+            if e.u == e.v {
+                continue;
+            }
+            let obs = mask(&e.observables);
+            adjacency[e.u].push((e.v as u32, w.unsigned_abs(), obs));
+            adjacency[e.v].push((e.u as u32, w.unsigned_abs(), obs));
+        }
+        for (u, b) in boundary_edges.iter().enumerate() {
+            let Some((w, obs)) = *b else { continue };
+            if w < 0 {
+                obs.iter().for_each(|&k| toggle(&mut negative_obs, k));
+                toggle(&mut negative_events, u);
+                negative_sum += w as i64;
+            }
+            adjacency[u].insert(0, (NONE, w.unsigned_abs(), mask(obs)));
+        }
+        let mut s = Solver::new(adjacency);
+        s.normalising_constant = nc * 2.0;
+        if !self.graph.boundary.is_empty() {
+            s.is_boundary_node = (0..n).map(|i| self.graph.boundary.contains(&i)).collect();
+        }
+        s.negative_events = negative_events.iter().map(|&d| d as u32).collect();
+        s.negative_obs_mask = negative_obs.iter().fold(0, |m, &k| m ^ (1u64 << k));
+        s.negative_weight_sum = negative_sum;
+        Ok(s)
+    }
+
+    /// Builds the decoder now rather than at the first decode (useful before cloning).
+    pub fn prepare(&mut self) -> Result<(), String> {
+        self.solver().map(|_| ())
+    }
+
+    fn solver(&mut self) -> Result<&mut Solver, String> {
+        if self.solver.is_none() {
+            self.solver = Some(self.build()?);
+        }
+        Ok(self.solver.as_mut().unwrap())
+    }
+
+    /// Decodes one shot given the indices of the detectors that fired (distinct, any
+    /// order): the observables flipped by a minimum-weight correction (bit `k` = observable
+    /// `k`) and its weight.
+    pub fn decode_with_weight(&mut self, detection_events: &[usize]) -> Result<(u64, f64), String> {
+        let s = self.solver()?;
+        let res = s.decode(detection_events)?;
+        Ok((res.obs, res.weight as f64 / s.normalising_constant))
+    }
+
+    /// Decodes one shot: the predicted observable flips, bit `k` = observable `k`.
+    pub fn decode(&mut self, detection_events: &[usize]) -> Result<u64, String> {
+        Ok(self.decode_with_weight(detection_events)?.0)
+    }
+}
+
+impl Graph {
+    fn add_dem_error(&mut self, p: f64, dets: &[usize], obs: &[usize]) -> Result<(), String> {
+        let w = ((1.0 - p) / p).ln();
+        match dets.len() {
+            1 => self.add(
+                dets[0],
+                BOUNDARY,
+                obs,
+                w,
+                Some(p),
+                MergeStrategy::Independent,
+            ),
+            2 => self.add(
+                dets[0],
+                dets[1],
+                obs,
+                w,
+                Some(p),
+                MergeStrategy::Independent,
+            ),
+            0 => Ok(()),
+            _ => {
+                self.ignored_hyperedges += 1;
+                Ok(())
+            }
+        }
     }
 
     fn add(
@@ -205,7 +388,6 @@ impl Matching {
         } else {
             (u.min(v), u.max(v))
         };
-        self.solver = None;
         let Some(&i) = self.index.get(&key) else {
             self.index.insert(key, self.edges.len());
             self.edges.push(UserEdge {
@@ -252,163 +434,6 @@ impl Matching {
         if let Some(&k) = observables.iter().max() {
             self.num_observables = self.num_observables.max(k + 1);
         }
-    }
-
-    /// Marks nodes as boundary nodes: detection events on them are ignored, and edges
-    /// to them become boundary edges.
-    pub fn set_boundary_nodes(&mut self, nodes: &[usize]) {
-        self.boundary = nodes.iter().copied().collect();
-        if let Some(&max) = self.boundary.iter().next_back() {
-            self.num_nodes = self.num_nodes.max(max + 1);
-        }
-        self.solver = None;
-    }
-
-    pub fn num_nodes(&self) -> usize {
-        self.num_nodes
-    }
-    pub fn num_detectors(&self) -> usize {
-        self.num_nodes - self.boundary.len()
-    }
-    pub fn num_observables(&self) -> usize {
-        self.num_observables
-    }
-    pub fn num_edges(&self) -> usize {
-        self.edges.len()
-    }
-    /// The edge `(u, v)`, or `(u, boundary)` if `v` is `None`: its weight, error
-    /// probability (`None` if not given) and observables.
-    pub fn edge(&self, u: usize, v: Option<usize>) -> Option<(f64, Option<f64>, &[usize])> {
-        let key = v.map_or((u, BOUNDARY), |v| (u.min(v), u.max(v)));
-        let e = &self.edges[*self.index.get(&key)?];
-        let p = valid_probability(e.probability).then_some(e.probability);
-        Some((e.weight, p, &e.observables))
-    }
-
-    /// Error parts with more than two detectors left out by [`Matching::from_dem`].
-    pub fn ignored_hyperedges(&self) -> usize {
-        self.ignored_hyperedges
-    }
-
-    fn is_boundary(&self, n: usize) -> bool {
-        n == BOUNDARY || self.boundary.contains(&n)
-    }
-
-    /// PyMatching's `get_edge_weight_normalising_constant`.
-    fn normalising_constant(&self) -> Result<f64, String> {
-        let mut max_abs: f64 = 0.0;
-        let mut all_integral = true;
-        for e in &self.edges {
-            max_abs = max_abs.max(e.weight.abs());
-            all_integral &= e.weight.round() == e.weight;
-        }
-        if max_abs > MAX_EDGE_WEIGHT {
-            return Err(format!(
-                "maximum absolute edge weight of {MAX_EDGE_WEIGHT} exceeded."
-            ));
-        }
-        Ok(if all_integral {
-            1.0
-        } else {
-            MAX_EDGE_WEIGHT / max_abs
-        })
-    }
-
-    /// Builds the decoder (PyMatching's `to_matching_graph` + `Mwpm`).
-    fn build(&self) -> Result<Solver, String> {
-        if self.num_observables > 64 {
-            return Err(format!(
-                "{} observables: more than 64 is not supported yet",
-                self.num_observables
-            ));
-        }
-        let n = self.num_nodes;
-        let nc = self.normalising_constant()?;
-        let mut adjacency: Vec<Vec<(u32, u32, u64)>> = vec![Vec::new(); n];
-        let mut negative_events = BTreeSet::new();
-        let mut negative_obs = BTreeSet::new();
-        let mut negative_sum: i64 = 0;
-        let toggle = |set: &mut BTreeSet<usize>, x: usize| {
-            if !set.remove(&x) {
-                set.insert(x);
-            }
-        };
-        let mask = |obs: &[usize]| obs.iter().fold(0u64, |m, &k| m ^ (1u64 << k));
-        let mut boundary_edges: Vec<Option<(i32, &[usize])>> = vec![None; n];
-        for e in &self.edges {
-            let w = (e.weight * nc).round() as i32 * 2;
-            let (b1, b2) = (self.is_boundary(e.u), self.is_boundary(e.v));
-            let single = match (b1, b2) {
-                (false, true) => Some(e.u),
-                (true, false) => Some(e.v),
-                (false, false) => None,
-                (true, true) => continue,
-            };
-            if let Some(u) = single {
-                if boundary_edges[u].is_none_or(|(old, _)| old > w) {
-                    boundary_edges[u] = Some((w, &e.observables));
-                }
-                continue;
-            }
-            if w < 0 {
-                e.observables
-                    .iter()
-                    .for_each(|&k| toggle(&mut negative_obs, k));
-                toggle(&mut negative_events, e.u);
-                toggle(&mut negative_events, e.v);
-                negative_sum += w as i64;
-            }
-            if e.u == e.v {
-                continue;
-            }
-            let obs = mask(&e.observables);
-            adjacency[e.u].push((e.v as u32, w.unsigned_abs(), obs));
-            adjacency[e.v].push((e.u as u32, w.unsigned_abs(), obs));
-        }
-        for (u, b) in boundary_edges.iter().enumerate() {
-            let Some((w, obs)) = *b else { continue };
-            if w < 0 {
-                obs.iter().for_each(|&k| toggle(&mut negative_obs, k));
-                toggle(&mut negative_events, u);
-                negative_sum += w as i64;
-            }
-            adjacency[u].insert(0, (NONE, w.unsigned_abs(), mask(obs)));
-        }
-        let mut s = Solver::new(adjacency);
-        s.normalising_constant = nc * 2.0;
-        if !self.boundary.is_empty() {
-            s.is_boundary_node = (0..n).map(|i| self.boundary.contains(&i)).collect();
-        }
-        s.negative_events = negative_events.iter().map(|&d| d as u32).collect();
-        s.negative_obs_mask = negative_obs.iter().fold(0, |m, &k| m ^ (1u64 << k));
-        s.negative_weight_sum = negative_sum;
-        Ok(s)
-    }
-
-    /// Builds the decoder now rather than at the first decode (useful before cloning).
-    pub fn prepare(&mut self) -> Result<(), String> {
-        self.solver().map(|_| ())
-    }
-
-    fn solver(&mut self) -> Result<&mut Solver, String> {
-        if self.solver.is_none() {
-            self.solver = Some(self.build()?);
-        }
-        Ok(self.solver.as_mut().unwrap())
-    }
-
-    /// Decodes one shot given the indices of the detectors that fired (distinct, any
-    /// order): the observables flipped by a minimum-weight correction (bit `k` = observable
-    /// `k`) and its weight.
-    pub fn decode_with_weight(&mut self, detection_events: &[usize]) -> Result<(u64, f64), String> {
-        let s = self.solver()?;
-        let res = s.decode(detection_events)?;
-        Ok((res.obs, res.weight as f64 / s.normalising_constant))
-    }
-
-    /// Decodes one shot: the predicted observable flips, bit `k` = observable `k`.
-    pub fn decode(&mut self, detection_events: &[usize]) -> Result<u64, String> {
-        Ok(self.decode_with_weight(detection_events)?.0)
     }
 }
 
@@ -513,6 +538,33 @@ mod tests {
             .unwrap();
         assert_eq!(m.num_observables(), 2);
         assert_eq!(m.decode_with_weight(&[0, 1]).unwrap(), (0b10, 2.0));
+    }
+
+    #[test]
+    fn clones_share_the_graph_until_one_changes_it() {
+        let mut a = Matching::new();
+        a.add_boundary_edge(0, &[0], 1.0, None, MergeStrategy::Disallow)
+            .unwrap();
+        a.add_edge(0, 1, &[], 1.0, None, MergeStrategy::Disallow)
+            .unwrap();
+        a.prepare().unwrap();
+        let mut b = a.clone();
+        assert!(Arc::ptr_eq(&a.graph, &b.graph));
+        let mut c = a.clone();
+        c.add_edge(1, 2, &[], 1.0, None, MergeStrategy::Disallow).unwrap();
+        assert_eq!((c.num_edges(), a.num_edges()), (3, 2));
+        // A clone decodes on its own state.
+        assert_eq!(b.decode_with_weight(&[1]).unwrap(), (1, 2.0));
+        assert_eq!(a.decode_with_weight(&[0]).unwrap(), (1, 1.0));
+        // Changing the clone copies the graph and leaves the original as it was.
+        b.add_boundary_edge(1, &[], 1.0, None, MergeStrategy::Disallow)
+            .unwrap();
+        b.set_boundary_nodes(&[5]);
+        assert!(!Arc::ptr_eq(&a.graph, &b.graph));
+        assert_eq!(b.decode_with_weight(&[1]).unwrap(), (0, 1.0));
+        assert_eq!(a.decode_with_weight(&[1]).unwrap(), (1, 2.0));
+        assert_eq!((a.num_edges(), a.num_nodes()), (2, 2));
+        assert_eq!((b.num_edges(), b.num_nodes()), (3, 6));
     }
 
     #[test]

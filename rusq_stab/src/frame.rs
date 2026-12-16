@@ -618,6 +618,7 @@ fn pauli_products(gate: Gate, targets: &[Target]) -> Vec<Vec<Target>> {
 /// Detection events and observable flips of many shots.
 ///
 /// Stored detector-major: row `d` holds detector `d` for every shot, one bit per shot.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetectorSamples {
     pub shots: usize,
     pub num_detectors: usize,
@@ -628,6 +629,20 @@ pub struct DetectorSamples {
 }
 
 impl DetectorSamples {
+    fn zeros(circuit: &Circuit, shots: usize) -> DetectorSamples {
+        let s = circuit.stats();
+        let (nd, no) = (s.num_detectors as usize, s.num_observables as usize);
+        let words = shots.div_ceil(64);
+        DetectorSamples {
+            shots,
+            num_detectors: nd,
+            num_observables: no,
+            words,
+            dets: vec![0; nd * words],
+            obs: vec![0; no * words],
+        }
+    }
+
     pub fn detector(&self, shot: usize, d: usize) -> bool {
         (self.dets[d * self.words + shot / 64] >> (shot % 64)) & 1 == 1
     }
@@ -711,40 +726,99 @@ pub fn sample_detectors(
     shots: usize,
     seed: u64,
 ) -> Result<DetectorSamples, String> {
-    let s = circuit.stats();
-    let (nd, no) = (s.num_detectors as usize, s.num_observables as usize);
-    let words = shots.div_ceil(64);
-    let mut out = DetectorSamples {
-        shots,
-        num_detectors: nd,
-        num_observables: no,
-        words,
-        dets: vec![0; nd * words],
-        obs: vec![0; no * words],
-    };
-    for (b, start) in (0..shots).step_by(BATCH_SHOTS).enumerate() {
-        let n = BATCH_SHOTS.min(shots - start);
-        let mut sim = FrameSim::for_circuit(circuit, n, Rng::stream(seed, b as u64));
+    sample_detectors_range(circuit, 0..shots, seed)
+}
+
+/// The shots `range` of [`sample_detectors`]`(circuit, shots, seed)`, bit for bit: shot
+/// `range.start + i` of the full run is shot `i` here. `range.start` must be a multiple of
+/// [`BATCH_SHOTS`], and `range.end` too unless it is `shots` (a batch cut short draws
+/// different random numbers). Lets callers sample and process a run piece by piece.
+pub fn sample_detectors_range(
+    circuit: &Circuit,
+    range: std::ops::Range<usize>,
+    seed: u64,
+) -> Result<DetectorSamples, String> {
+    let mut out = DetectorSamples::zeros(circuit, range.len());
+    let words = out.words;
+    let mut dets: Vec<&mut [u64]> = out.dets.chunks_mut(words.max(1)).collect();
+    let mut obs: Vec<&mut [u64]> = out.obs.chunks_mut(words.max(1)).collect();
+    fill(circuit, range, seed, &mut dets, &mut obs)?;
+    Ok(out)
+}
+
+/// [`sample_detectors`] on `threads` threads; the result is identical, bit for bit.
+/// Each thread writes its shots straight into the result, so no extra copy is held.
+pub fn sample_detectors_parallel(
+    circuit: &Circuit,
+    shots: usize,
+    seed: u64,
+    threads: usize,
+) -> Result<DetectorSamples, String> {
+    let mut out = DetectorSamples::zeros(circuit, shots);
+    let words = out.words;
+    let per_thread = shots.div_ceil(BATCH_SHOTS).div_ceil(threads.max(1)).max(1) * BATCH_SHOTS;
+    let starts: Vec<usize> = (0..shots).step_by(per_thread).collect();
+    // pieces[t]: thread t's words of every detector row, then of every observable row.
+    let mut det_pieces: Vec<Vec<&mut [u64]>> = starts.iter().map(|_| Vec::new()).collect();
+    let mut obs_pieces: Vec<Vec<&mut [u64]>> = starts.iter().map(|_| Vec::new()).collect();
+    for (rows, pieces) in [
+        (&mut out.dets, &mut det_pieces),
+        (&mut out.obs, &mut obs_pieces),
+    ] {
+        for mut row in rows.chunks_mut(words.max(1)) {
+            for piece in pieces.iter_mut() {
+                let (mine, rest) = row.split_at_mut((per_thread / 64).min(row.len()));
+                piece.push(mine);
+                row = rest;
+            }
+        }
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = starts
+            .iter()
+            .zip(det_pieces.iter_mut().zip(obs_pieces.iter_mut()))
+            .map(|(&s, (d, o))| {
+                scope.spawn(move || fill(circuit, s..(s + per_thread).min(shots), seed, d, o))
+            })
+            .collect();
+        handles.into_iter().try_for_each(|h| h.join().unwrap())
+    })?;
+    Ok(out)
+}
+
+/// Samples the shots `range` into `dets`/`obs`: one slice per detector/observable row,
+/// word 0 of each slice holding shots `range.start..range.start + 64`.
+fn fill<'a>(
+    circuit: &Circuit,
+    range: std::ops::Range<usize>,
+    seed: u64,
+    dets: &mut [&'a mut [u64]],
+    obs: &mut [&'a mut [u64]],
+) -> Result<(), String> {
+    assert!(
+        range.start.is_multiple_of(BATCH_SHOTS),
+        "range must start at a batch boundary"
+    );
+    for start in range.clone().step_by(BATCH_SHOTS) {
+        let n = BATCH_SHOTS.min(range.end - start);
+        let mut sim =
+            FrameSim::for_circuit(circuit, n, Rng::stream(seed, (start / BATCH_SHOTS) as u64));
         sim.run(circuit)?;
-        let (bw, w0) = (n.div_ceil(64), start / 64);
+        let (bw, w0) = (n.div_ceil(64), (start - range.start) / 64);
         // Clear the unused bits of the last word, then copy the batch into place.
         let tail = if n.is_multiple_of(64) {
             u64::MAX
         } else {
             (1u64 << (n % 64)) - 1
         };
-        for d in 0..nd {
-            for w in 0..bw {
-                let mask = if w + 1 == bw { tail } else { u64::MAX };
-                out.dets[d * words + w0 + w] = sim.dets[d * bw + w] & mask;
-            }
-        }
-        for k in 0..no {
-            for w in 0..bw {
-                let mask = if w + 1 == bw { tail } else { u64::MAX };
-                out.obs[k * words + w0 + w] = sim.obs[k * bw + w] & mask;
+        for (rows, src) in [(&mut *dets, &sim.dets), (&mut *obs, &sim.obs)] {
+            for (r, row) in rows.iter_mut().enumerate() {
+                for w in 0..bw {
+                    let mask = if w + 1 == bw { tail } else { u64::MAX };
+                    row[w0 + w] = src[r * bw + w] & mask;
+                }
             }
         }
     }
-    Ok(out)
+    Ok(())
 }

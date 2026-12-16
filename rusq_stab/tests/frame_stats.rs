@@ -7,7 +7,10 @@
 //! probabilities or orderings (see the chi-square helper).
 
 use rusq_stab::rng::Rng;
-use rusq_stab::{Circuit, FrameSim, sample_detectors};
+use rusq_stab::{
+    BATCH_SHOTS, Circuit, FrameSim, sample_detectors, sample_detectors_parallel,
+    sample_detectors_range,
+};
 use std::collections::HashMap;
 
 /// Pearson chi-square test of observed counts against exact probabilities.
@@ -421,6 +424,53 @@ fn sample_detectors_batches_and_seeds() {
     assert!((0..1024).any(|k| big.detector(k, 0) != big.detector(k + 1024, 0)));
     let rate = big.detector_count(0) as f64 / 10_000.0;
     assert!((rate - 0.1).abs() < 0.02, "rate {rate}");
+}
+
+#[test]
+fn range_and_parallel_sampling_match_the_full_run() {
+    // Two detectors and two observables, so rows of different kinds can't be mixed up.
+    let c = Circuit::from_stim_str(
+        "X_ERROR(0.3) 0 1\nM 0 1\nDETECTOR rec[-2]\nDETECTOR rec[-1]\n\
+         OBSERVABLE_INCLUDE(0) rec[-1]\nOBSERVABLE_INCLUDE(1) rec[-2] rec[-1]",
+    )
+    .unwrap();
+    for shots in [
+        0,
+        1,
+        64,
+        1023,
+        1024,
+        1025,
+        4 * BATCH_SHOTS + 100,
+        9 * BATCH_SHOTS,
+    ] {
+        let full = sample_detectors(&c, shots, 3).unwrap();
+        for threads in [1, 2, 3, 4, 5, 16] {
+            assert!(sample_detectors_parallel(&c, shots, 3, threads).unwrap() == full);
+        }
+        for start in (0..shots).step_by(BATCH_SHOTS) {
+            // A range may end at a batch boundary or at the end of the run.
+            for end in [start + BATCH_SHOTS, start + 2 * BATCH_SHOTS, shots] {
+                let end = end.min(shots);
+                let part = sample_detectors_range(&c, start..end, 3).unwrap();
+                assert_eq!(part.shots, end - start);
+                for k in 0..end - start {
+                    for d in 0..2 {
+                        assert_eq!(part.detector(k, d), full.detector(start + k, d));
+                        assert_eq!(part.observable(k, d), full.observable(start + k, d));
+                    }
+                }
+                assert!(part.detector_count(0) <= (end - start) as u64);
+            }
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "batch boundary")]
+fn range_sampling_must_start_at_a_batch() {
+    let c = Circuit::from_stim_str("M 0\nDETECTOR rec[-1]").unwrap();
+    let _ = sample_detectors_range(&c, 1..10, 0);
 }
 
 #[test]
