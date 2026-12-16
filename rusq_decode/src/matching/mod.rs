@@ -102,6 +102,14 @@ impl Matching {
         let (mut num_detectors, mut num_observables, mut shift) = (0u64, 0u64, 0u64);
         let mut dets = Vec::new();
         let mut obs = Vec::new();
+        // `repeat` blocks are expanded in order, as Stim's `flattened` does.
+        let flat;
+        let dem = if dem.has_repeats() {
+            flat = dem.flattened();
+            &flat
+        } else {
+            dem
+        };
         for inst in &dem.instructions {
             match inst {
                 DemInstruction::Error {
@@ -139,6 +147,7 @@ impl Matching {
                     num_observables = num_observables.max((target & !OBSERVABLE_BIT) + 1);
                 }
                 DemInstruction::ShiftDetectors { shift: s, .. } => shift += s,
+                DemInstruction::Repeat { .. } => unreachable!("flattened above"),
             }
         }
         m.num_nodes = m.num_nodes.max(num_detectors as usize);

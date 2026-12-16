@@ -8,7 +8,11 @@
 //! with `p = p1 (1 - p2) + p2 (1 - p1)`. The output equals Stim's
 //! `Circuit.detector_error_model(..., flatten_loops=True)`: same mechanisms,
 //! same probabilities, same order, same decomposition into graphlike parts.
-//! (Folding REPEAT blocks into DEM `repeat` blocks is planned later.)
+//! With [`DemOptions::fold_loops`] REPEAT blocks become DEM `repeat` blocks, as Stim's
+//! `flatten_loops=False` does: a "hare" analyzer runs ahead through the loop until the
+//! sensitivities repeat up to a shift of detectors (tortoise-and-hare), and the periodic
+//! part of the loop is analyzed once. Then the time and memory of a DEM grow with the
+//! period of a loop, not its length. [`Dem::flattened`] expands the blocks again.
 //!
 //! Targets use Stim's encoding: detectors are their index, observables have the
 //! top bit set, and the separator `^` between decomposed parts is `u64::MAX`.
@@ -58,6 +62,12 @@ pub enum DemInstruction {
         shift: u64,
         tag: String,
     },
+    /// `count` repetitions of `body` (from [`DemOptions::fold_loops`]).
+    Repeat {
+        count: u64,
+        body: Dem,
+        tag: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -79,6 +89,94 @@ pub struct DemOptions {
     pub ignore_decomposition_failures: bool,
     /// Only decompose `A B C D` into `A B ^ C D` if both parts exist elsewhere.
     pub block_decomposition_from_introducing_remnant_edges: bool,
+    /// Fold REPEAT blocks into `repeat` blocks (Stim's `flatten_loops=False`).
+    pub fold_loops: bool,
+}
+
+impl Dem {
+    /// Whether the model has `repeat` blocks.
+    pub fn has_repeats(&self) -> bool {
+        self.instructions
+            .iter()
+            .any(|i| matches!(i, DemInstruction::Repeat { .. }))
+    }
+
+    /// The detector shift of the whole model, `repeat` blocks counted in full.
+    pub fn total_detector_shift(&self) -> u64 {
+        self.instructions
+            .iter()
+            .map(|i| match i {
+                DemInstruction::ShiftDetectors { shift, .. } => *shift,
+                DemInstruction::Repeat { count, body, .. } => count * body.total_detector_shift(),
+                _ => 0,
+            })
+            .sum()
+    }
+
+    /// The same model without `repeat` blocks or `shift_detectors`: detector ids and
+    /// coordinates absolute (Stim's `DetectorErrorModel.flattened`).
+    pub fn flattened(&self) -> Dem {
+        fn walk(
+            dem: &Dem,
+            coord_shift: &mut Vec<f64>,
+            det_shift: &mut u64,
+            out: &mut Vec<DemInstruction>,
+        ) {
+            for inst in &dem.instructions {
+                match inst {
+                    DemInstruction::ShiftDetectors { coords, shift, .. } => {
+                        if coord_shift.len() < coords.len() {
+                            coord_shift.resize(coords.len(), 0.0);
+                        }
+                        coord_shift
+                            .iter_mut()
+                            .zip(coords)
+                            .for_each(|(a, b)| *a += b);
+                        *det_shift += shift;
+                    }
+                    DemInstruction::Repeat { count, body, .. } => {
+                        for _ in 0..*count {
+                            walk(body, coord_shift, det_shift, out);
+                        }
+                    }
+                    DemInstruction::Detector {
+                        coords,
+                        target,
+                        tag,
+                    } => {
+                        if coord_shift.len() < coords.len() {
+                            coord_shift.resize(coords.len(), 0.0);
+                        }
+                        out.push(DemInstruction::Detector {
+                            coords: coords
+                                .iter()
+                                .zip(coord_shift.iter())
+                                .map(|(a, b)| a + b)
+                                .collect(),
+                            target: target + *det_shift,
+                            tag: tag.clone(),
+                        });
+                    }
+                    DemInstruction::Error {
+                        probability,
+                        targets,
+                        tag,
+                    } => out.push(DemInstruction::Error {
+                        probability: *probability,
+                        targets: targets
+                            .iter()
+                            .map(|&t| if is_detector(t) { t + *det_shift } else { t })
+                            .collect(),
+                        tag: tag.clone(),
+                    }),
+                    DemInstruction::LogicalObservable { .. } => out.push(inst.clone()),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, &mut Vec::new(), &mut 0, &mut out);
+        Dem { instructions: out }
+    }
 }
 
 // ------------------------------------------------------------------ text
@@ -108,41 +206,52 @@ fn write_head(f: &mut fmt::Formatter<'_>, name: &str, tag: &str, args: &[f64]) -
 impl fmt::Display for Dem {
     /// Stim's text format, with every number printed losslessly.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (i, inst) in self.instructions.iter().enumerate() {
-            if i > 0 {
-                writeln!(f)?;
+        write_dem(f, self, 0)
+    }
+}
+
+fn write_dem(f: &mut fmt::Formatter<'_>, dem: &Dem, indent: usize) -> fmt::Result {
+    for (i, inst) in dem.instructions.iter().enumerate() {
+        if i > 0 {
+            writeln!(f)?;
+        }
+        write!(f, "{:indent$}", "")?;
+        match inst {
+            DemInstruction::Error {
+                probability,
+                targets,
+                tag,
+            } => {
+                write_head(f, "error", tag, &[*probability])?;
+                for &t in targets {
+                    write_target(f, t)?;
+                }
             }
-            match inst {
-                DemInstruction::Error {
-                    probability,
-                    targets,
-                    tag,
-                } => {
-                    write_head(f, "error", tag, &[*probability])?;
-                    for &t in targets {
-                        write_target(f, t)?;
-                    }
-                }
-                DemInstruction::Detector {
-                    coords,
-                    target,
-                    tag,
-                } => {
-                    write_head(f, "detector", tag, coords)?;
-                    write_target(f, *target)?;
-                }
-                DemInstruction::LogicalObservable { target, tag } => {
-                    write_head(f, "logical_observable", tag, &[])?;
-                    write_target(f, *target)?;
-                }
-                DemInstruction::ShiftDetectors { coords, shift, tag } => {
-                    write_head(f, "shift_detectors", tag, coords)?;
-                    write!(f, " {shift}")?;
-                }
+            DemInstruction::Detector {
+                coords,
+                target,
+                tag,
+            } => {
+                write_head(f, "detector", tag, coords)?;
+                write_target(f, *target)?;
+            }
+            DemInstruction::LogicalObservable { target, tag } => {
+                write_head(f, "logical_observable", tag, &[])?;
+                write_target(f, *target)?;
+            }
+            DemInstruction::ShiftDetectors { coords, shift, tag } => {
+                write_head(f, "shift_detectors", tag, coords)?;
+                write!(f, " {shift}")?;
+            }
+            DemInstruction::Repeat { count, body, tag } => {
+                write_head(f, "repeat", tag, &[])?;
+                writeln!(f, " {count} {{")?;
+                write_dem(f, body, indent + 4)?;
+                write!(f, "\n{:indent$}}}", "")?;
             }
         }
-        Ok(())
     }
+    Ok(())
 }
 
 // ------------------------------------------------------------------ sorted sets
@@ -215,8 +324,11 @@ struct Analyzer {
     measurements: u64,
     detectors: u64,
     errors: BTreeMap<Key, f64>,
-    /// Detector/observable/shift instructions, last first.
-    reversed_annotations: Vec<DemInstruction>,
+    /// The model built so far, last instruction first (Stim's `flushed_reversed_model`):
+    /// annotations as they are met, errors at each [`Analyzer::flush`].
+    reversed: Vec<DemInstruction>,
+    /// False in a hare: noise is skipped, only sensitivities are tracked.
+    accumulate: bool,
     line: usize,
 }
 
@@ -224,6 +336,9 @@ impl Analyzer {
     // ---------------------------------------------------- error bookkeeping
 
     fn add_error(&mut self, p: f64, targets: &[u64], tag: &str) -> Vec<u64> {
+        if !self.accumulate {
+            return targets.to_vec();
+        }
         let old = self
             .errors
             .entry((targets.to_vec(), tag.to_string()))
@@ -397,7 +512,10 @@ impl Analyzer {
                     }
                 }
                 Item::Repeat {
-                    count, body, line, ..
+                    count,
+                    body,
+                    line,
+                    tag,
                 } => {
                     if !chain.is_empty() {
                         self.line = line;
@@ -406,9 +524,7 @@ impl Analyzer {
                                 .into(),
                         );
                     }
-                    for _ in 0..count {
-                        self.undo_circuit(body)?;
-                    }
+                    self.run_loop(body, count, tag)?;
                 }
             }
         }
@@ -738,7 +854,7 @@ impl Analyzer {
                     let index = self.measurements - target.value() as u64;
                     xor_item(self.rec.entry(index).or_default(), id);
                 }
-                self.reversed_annotations.push(DemInstruction::Detector {
+                self.reversed.push(DemInstruction::Detector {
                     coords: inst.args.to_vec(),
                     target: id,
                     tag: inst.tag.to_string(),
@@ -760,19 +876,16 @@ impl Analyzer {
                         }
                     }
                 }
-                self.reversed_annotations
-                    .push(DemInstruction::LogicalObservable {
-                        target: id,
-                        tag: inst.tag.to_string(),
-                    });
-            }
-            ShiftCoords => self
-                .reversed_annotations
-                .push(DemInstruction::ShiftDetectors {
-                    coords: inst.args.to_vec(),
-                    shift: 0,
+                self.reversed.push(DemInstruction::LogicalObservable {
+                    target: id,
                     tag: inst.tag.to_string(),
-                }),
+                });
+            }
+            ShiftCoords => self.reversed.push(DemInstruction::ShiftDetectors {
+                coords: inst.args.to_vec(),
+                shift: 0,
+                tag: inst.tag.to_string(),
+            }),
             Tick | QubitCoords => {}
             M | Mx | My => {
                 let basis = match inst.gate {
@@ -904,6 +1017,171 @@ impl Analyzer {
             }
         }
         Ok(())
+    }
+
+    // ---------------------------------------------------- loop folding
+
+    /// Moves the merged errors into the model (Stim's `flush`): decomposed if asked,
+    /// largest key first, since the model is built backwards.
+    fn flush(&mut self) -> Result<(), String> {
+        self.global_decomposition()?;
+        for ((targets, tag), p) in std::mem::take(&mut self.errors).into_iter().rev() {
+            if targets.is_empty() || p == 0.0 {
+                continue;
+            }
+            self.reversed.push(DemInstruction::Error {
+                probability: p,
+                targets,
+                tag,
+            });
+        }
+        Ok(())
+    }
+
+    /// A REPEAT block, run backwards (Stim's `run_loop`).
+    fn run_loop(&mut self, body: &Circuit, iterations: u64, tag: &str) -> Result<(), String> {
+        if !self.opts.fold_loops {
+            for _ in 0..iterations {
+                self.undo_circuit(body)?;
+            }
+            return Ok(());
+        }
+        // The hare runs ahead without noise; the tortoise (self) follows at half speed.
+        let mut hare = Analyzer {
+            opts: DemOptions {
+                decompose_errors: false,
+                ignore_decomposition_failures: false,
+                block_decomposition_from_introducing_remnant_edges: false,
+                ..self.opts
+            },
+            xs: self.xs.clone(),
+            zs: self.zs.clone(),
+            rec: self.rec.clone(),
+            measurements: self.measurements,
+            detectors: self.detectors,
+            errors: BTreeMap::new(),
+            reversed: Vec::new(),
+            accumulate: false,
+            line: self.line,
+        };
+        let (mut hare_iter, mut tortoise_iter) = (0u64, 0u64);
+        while hare_iter < iterations {
+            if hare.undo_circuit(body).is_err() {
+                // Folding is abandoned; the tortoise will meet the error itself.
+                hare_iter = iterations;
+                break;
+            }
+            hare_iter += 1;
+            if hare.is_shifted_copy(self) {
+                break;
+            }
+            if hare_iter % 2 == 0 {
+                self.undo_circuit(body)?;
+                tortoise_iter += 1;
+                if hare.is_shifted_copy(self) {
+                    break;
+                }
+            }
+        }
+        if hare_iter < iterations {
+            let period = hare_iter - tortoise_iter;
+            let period_iterations = (iterations - tortoise_iter) / period;
+            let detectors_per_period = self.detectors - hare.detectors;
+            let measurements_per_period = self.measurements - hare.measurements;
+            // Don't fold a single iteration into a block.
+            if period_iterations > 1 {
+                self.flush()?;
+                let mut before = std::mem::take(&mut self.reversed);
+                // Jump to where all but the last period remain.
+                let skipped = period_iterations - 1;
+                self.shift_back(
+                    skipped * measurements_per_period,
+                    skipped * detectors_per_period,
+                );
+                tortoise_iter += skipped * period;
+                for _ in 0..period {
+                    self.undo_circuit(body)?;
+                    tortoise_iter += 1;
+                }
+                self.flush()?;
+                let mut reversed_body = Dem {
+                    instructions: std::mem::take(&mut self.reversed),
+                };
+                // The body ends (it is reversed: starts) by shifting the detectors.
+                let remaining = detectors_per_period - reversed_body.total_detector_shift();
+                if remaining > 0 {
+                    match reversed_body.instructions.first_mut() {
+                        Some(DemInstruction::ShiftDetectors { shift, .. }) => *shift += remaining,
+                        _ => reversed_body.instructions.insert(
+                            0,
+                            DemInstruction::ShiftDetectors {
+                                coords: Vec::new(),
+                                shift: remaining,
+                                tag: String::new(),
+                            },
+                        ),
+                    }
+                }
+                before.push(DemInstruction::Repeat {
+                    count: period_iterations,
+                    body: reversed_body,
+                    tag: tag.to_string(),
+                });
+                self.reversed = before;
+            }
+        }
+        while tortoise_iter < iterations {
+            self.undo_circuit(body)?;
+            tortoise_iter += 1;
+        }
+        Ok(())
+    }
+
+    /// Moves the tracked state `measurements` measurements and `detectors` detectors
+    /// back in time (Stim's `SparseUnsignedRevFrameTracker::shift` with negative offsets).
+    fn shift_back(&mut self, measurements: u64, detectors: u64) {
+        self.measurements -= measurements;
+        self.detectors -= detectors;
+        let shift = |v: &mut Vec<u64>| {
+            v.iter_mut()
+                .filter(|t| is_detector(**t))
+                .for_each(|t| *t -= detectors);
+        };
+        let old = std::mem::take(&mut self.rec);
+        for (k, mut v) in old {
+            shift(&mut v);
+            self.rec.insert(k - measurements, v);
+        }
+        self.xs.iter_mut().for_each(shift);
+        self.zs.iter_mut().for_each(shift);
+    }
+
+    /// Whether `other`'s state equals this one moved forward in time (Stim's
+    /// `is_shifted_copy`): same sensitivities, detector ids and measurement indices
+    /// shifted by the difference in counts.
+    fn is_shifted_copy(&self, other: &Analyzer) -> bool {
+        let dm = other.measurements.wrapping_sub(self.measurements);
+        let dd = other.detectors.wrapping_sub(self.detectors);
+        let same = |a: &[u64], b: &[u64]| {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(&x, &y)| {
+                    let x = if is_detector(x) {
+                        x.wrapping_add(dd)
+                    } else {
+                        x
+                    };
+                    x == y
+                })
+        };
+        self.rec.len() == other.rec.len()
+            && self.rec.iter().all(|(k, v)| {
+                other
+                    .rec
+                    .get(&k.wrapping_add(dm))
+                    .is_some_and(|w| same(v, w))
+            })
+            && self.xs.iter().zip(&other.xs).all(|(a, b)| same(a, b))
+            && self.zs.iter().zip(&other.zs).all(|(a, b)| same(a, b))
     }
 
     // ---------------------------------------------------- global decomposition
@@ -1273,7 +1551,8 @@ pub fn detector_error_model(circuit: &Circuit, opts: &DemOptions) -> Result<Dem,
         measurements: s.num_measurements,
         detectors: s.num_detectors,
         errors: BTreeMap::new(),
-        reversed_annotations: Vec::new(),
+        reversed: Vec::new(),
+        accumulate: true,
         line: 0,
     };
     a.undo_circuit(circuit)?;
@@ -1287,36 +1566,167 @@ pub fn detector_error_model(circuit: &Circuit, opts: &DemOptions) -> Result<Dem,
             "",
         )?;
     }
-    a.global_decomposition()?;
-
-    let mut out = Dem::default();
+    a.flush()?;
     let mut seen: BTreeSet<u64> = BTreeSet::new();
-    for ((targets, tag), p) in std::mem::take(&mut a.errors) {
-        if targets.is_empty() || p == 0.0 {
-            continue;
-        }
-        seen.extend(targets.iter().copied());
-        out.instructions.push(DemInstruction::Error {
-            probability: p,
-            targets,
-            tag,
-        });
-    }
-    for inst in a.reversed_annotations.into_iter().rev() {
-        let keep = match &inst {
+    Ok(unreversed(&a.reversed, &mut 0, &mut seen))
+}
+
+/// The model in time order (Stim's `unreversed`): detector ids relative to the
+/// enclosing shifts, and detector/observable lines dropped when an earlier error already
+/// names them and they carry no coordinates or tag.
+fn unreversed(rev: &[DemInstruction], base: &mut u64, seen: &mut BTreeSet<u64>) -> Dem {
+    let mut out = Vec::new();
+    let relative = |t: u64, base: u64| if is_detector(t) { t - base } else { t };
+    for inst in rev.iter().rev() {
+        match inst {
+            DemInstruction::ShiftDetectors { shift, .. } => {
+                *base += shift;
+                out.push(inst.clone());
+            }
+            DemInstruction::Error {
+                probability,
+                targets,
+                tag,
+            } => {
+                seen.extend(targets.iter().copied());
+                out.push(DemInstruction::Error {
+                    probability: *probability,
+                    targets: targets.iter().map(|&t| relative(t, *base)).collect(),
+                    tag: tag.clone(),
+                });
+            }
             DemInstruction::Detector {
                 coords,
                 target,
                 tag,
-            } => !coords.is_empty() || !tag.is_empty() || !seen.contains(target),
-            DemInstruction::LogicalObservable { target, tag } => {
-                !tag.is_empty() || !seen.contains(target)
+            } => {
+                if !coords.is_empty() || !tag.is_empty() || !seen.contains(target) {
+                    out.push(DemInstruction::Detector {
+                        coords: coords.clone(),
+                        target: relative(*target, *base),
+                        tag: tag.clone(),
+                    });
+                }
             }
-            _ => true,
-        };
-        if keep {
-            out.instructions.push(inst);
+            DemInstruction::LogicalObservable { target, tag } => {
+                if !tag.is_empty() || !seen.contains(target) {
+                    out.push(inst.clone());
+                }
+            }
+            DemInstruction::Repeat { count, body, tag } => {
+                if *count > 0 {
+                    let old = *base;
+                    let body = unreversed(&body.instructions, base, seen);
+                    let loop_shift = *base - old;
+                    *base += loop_shift * (count - 1);
+                    out.push(DemInstruction::Repeat {
+                        count: *count,
+                        body,
+                        tag: tag.clone(),
+                    });
+                }
+            }
         }
     }
-    Ok(out)
+    Dem { instructions: out }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn analyzer(
+        measurements: u64,
+        detectors: u64,
+        rec: &[(u64, Vec<u64>)],
+        xs: Vec<Vec<u64>>,
+    ) -> Analyzer {
+        Analyzer {
+            opts: DemOptions::default(),
+            zs: vec![Vec::new(); xs.len()],
+            xs,
+            rec: rec.iter().cloned().collect(),
+            measurements,
+            detectors,
+            errors: BTreeMap::new(),
+            reversed: Vec::new(),
+            accumulate: true,
+            line: 0,
+        }
+    }
+
+    #[test]
+    fn shifted_copies_shift_detectors_and_records_but_not_observables() {
+        let l0 = OBSERVABLE_BIT;
+        // `later` is `earlier` one period (2 measurements, 1 detector) further on.
+        let earlier = analyzer(4, 2, &[(3, vec![2, l0])], vec![vec![1, l0]]);
+        let later = analyzer(6, 3, &[(5, vec![3, l0])], vec![vec![2, l0]]);
+        assert!(earlier.is_shifted_copy(&later));
+        // An extra pending record, a missing one, a moved observable, a different qubit.
+        let extra = analyzer(6, 3, &[(5, vec![3, l0]), (4, vec![])], vec![vec![2, l0]]);
+        assert!(!earlier.is_shifted_copy(&extra));
+        assert!(!extra.is_shifted_copy(&later));
+        let observable = analyzer(6, 3, &[(5, vec![3, l0 | 1])], vec![vec![2, l0]]);
+        assert!(!earlier.is_shifted_copy(&observable));
+        let qubit = analyzer(6, 3, &[(5, vec![3, l0])], vec![vec![1, l0]]);
+        assert!(!earlier.is_shifted_copy(&qubit));
+        // shift_back undoes the period.
+        let mut back = later;
+        back.shift_back(2, 1);
+        assert!(back.is_shifted_copy(&earlier) && earlier.is_shifted_copy(&back));
+        assert_eq!((back.measurements, back.detectors), (4, 2));
+    }
+
+    #[test]
+    fn flattening_expands_blocks_and_applies_shifts() {
+        let err = |targets: Vec<u64>| DemInstruction::Error {
+            probability: 0.125,
+            targets,
+            tag: String::new(),
+        };
+        let det = |coords: Vec<f64>, target| DemInstruction::Detector {
+            coords,
+            target,
+            tag: String::new(),
+        };
+        let dem = Dem {
+            instructions: vec![
+                err(vec![0, OBSERVABLE_BIT]),
+                DemInstruction::Repeat {
+                    count: 2,
+                    body: Dem {
+                        instructions: vec![
+                            err(vec![0, SEPARATOR, 1]),
+                            det(vec![1.0, 0.0], 1),
+                            DemInstruction::ShiftDetectors {
+                                coords: vec![0.0, 1.0],
+                                shift: 2,
+                                tag: String::new(),
+                            },
+                        ],
+                    },
+                    tag: "t".into(),
+                },
+                det(vec![5.0], 0),
+            ],
+        };
+        assert_eq!(dem.total_detector_shift(), 4);
+        assert!(dem.has_repeats());
+        let flat = dem.flattened();
+        assert_eq!(
+            flat.instructions,
+            vec![
+                err(vec![0, OBSERVABLE_BIT]),
+                err(vec![0, SEPARATOR, 1]),
+                det(vec![1.0, 0.0], 1),
+                err(vec![2, SEPARATOR, 3]),
+                det(vec![1.0, 1.0], 3),
+                det(vec![5.0], 4),
+            ]
+        );
+        assert_eq!(
+            dem.to_string(),
+            "error(0.125) D0 L0\nrepeat[t] 2 {\n    error(0.125) D0 ^ D1\n    detector(1, 0) D1\n    shift_detectors(0, 1) 2\n}\ndetector(5) D0"
+        );
+    }
 }

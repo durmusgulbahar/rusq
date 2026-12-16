@@ -4,6 +4,10 @@
 //!   (QEC circuits, the step-2 circuits, hand-written cases for every instruction and
 //!   option, random circuits). Every probability is compared exactly, as Stim prints
 //!   DEM probabilities losslessly.
+//! - Folded loops against Stim's default `flatten_loops=False`: `tests/data/folds.json`
+//!   from `gen_fold_fixtures.py` (every step-4 circuit, QEC circuits up to 1000 rounds,
+//!   hand-written and random loops): the nested model exactly, its text, and
+//!   `Dem::flattened` against Stim's `flattened()`.
 //! - Against sampling, with no Stim involved: the marginal and pair-parity flip rates
 //!   that the DEM predicts must match the frame simulator.
 
@@ -51,6 +55,7 @@ fn options(case: &Case) -> DemOptions {
         block_decomposition_from_introducing_remnant_edges: flag(
             "block_decomposition_from_introducing_remnant_edges",
         ),
+        fold_loops: false,
     }
 }
 
@@ -106,6 +111,7 @@ fn encode(inst: &DemInstruction) -> Encoded {
             vec![*shift],
             tag.clone(),
         ),
+        DemInstruction::Repeat { .. } => panic!("no repeat blocks without fold_loops"),
     }
 }
 
@@ -114,12 +120,16 @@ fn encode(inst: &DemInstruction) -> Encoded {
 fn mask_probabilities(text: &str) -> String {
     text.trim()
         .lines()
-        .map(
-            |line| match (line.starts_with("error"), line.find('('), line.find(')')) {
+        .map(|line| {
+            match (
+                line.trim_start().starts_with("error"),
+                line.find('('),
+                line.find(')'),
+            ) {
                 (true, Some(a), Some(b)) => format!("{}(P){}", &line[..a], &line[b + 1..]),
                 _ => line.to_string(),
-            },
-        )
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -326,5 +336,208 @@ fn dem_predictions_match_frame_sampling() {
     assert!(
         tested > 1000 && (0.8..1.25).contains(&mean_z2),
         "{tested} {mean_z2}"
+    );
+}
+
+// ------------------------------------------------------------------ loop folding
+
+#[derive(Deserialize)]
+struct FoldCase {
+    name: String,
+    text: String,
+    options: HashMap<String, Value>,
+    folded: Option<Value>,
+    flattened: Option<Value>,
+    dem: Option<String>,
+    error: Option<String>,
+    stim_loses_symptoms: bool,
+}
+
+/// The XOR of an error's parts: what it flips.
+fn symptoms(targets: &[u64]) -> Vec<u64> {
+    let mut v: Vec<u64> = targets
+        .iter()
+        .copied()
+        .filter(|&t| t != SEPARATOR)
+        .collect();
+    v.sort_unstable();
+    let mut out: Vec<u64> = Vec::new();
+    for t in v {
+        if out.last() == Some(&t) {
+            out.pop();
+        } else {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Every decomposed error of `dem` flips what some error of the undecomposed model flips.
+fn keeps_symptoms(c: &Circuit, opts: &DemOptions, dem: &rusq_stab::Dem) -> bool {
+    let raw_opts = DemOptions {
+        decompose_errors: false,
+        ignore_decomposition_failures: false,
+        block_decomposition_from_introducing_remnant_edges: false,
+        fold_loops: false,
+        ..*opts
+    };
+    let raw: std::collections::HashSet<Vec<u64>> = detector_error_model(c, &raw_opts)
+        .unwrap()
+        .instructions
+        .iter()
+        .filter_map(|i| match i {
+            DemInstruction::Error { targets, .. } => Some(symptoms(targets)),
+            _ => None,
+        })
+        .collect();
+    dem.flattened().instructions.iter().all(|i| match i {
+        DemInstruction::Error { targets, .. } => raw.contains(&symptoms(targets)),
+        _ => true,
+    })
+}
+
+/// Our model in the fixture's nested form; a repeat block is
+/// ["repeat", [count], [body...], null] (Stim's Python API has no repeat tag).
+fn encode_nested(dem: &rusq_stab::Dem) -> Vec<Value> {
+    dem.instructions
+        .iter()
+        .map(|inst| match inst {
+            DemInstruction::Repeat { count, body, .. } => {
+                serde_json::json!(["repeat", [count], encode_nested(body), null])
+            }
+            other => {
+                let (kind, args, targets, tag) = encode(other);
+                serde_json::json!([kind, args, targets, tag])
+            }
+        })
+        .collect()
+}
+
+/// Equal JSON, floats compared bit for bit.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q))
+        }
+        (Value::Number(x), Value::Number(y)) => match (x.as_u64(), y.as_u64()) {
+            (Some(p), Some(q)) => p == q,
+            _ => x.as_f64().map(f64::to_bits) == y.as_f64().map(f64::to_bits),
+        },
+        _ => a == b,
+    }
+}
+
+#[test]
+fn folded_dems_match_stim_exactly() {
+    let path = format!("{}/tests/data/folds.json", env!("CARGO_MANIFEST_DIR"));
+    let cases: Vec<FoldCase> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let (mut ok, mut folded, mut flattened, mut errors, mut stim_bugs, mut failures) =
+        (0, 0, 0, 0, 0, Vec::new());
+    for case in &cases {
+        let c = Circuit::from_stim_str(&case.text).unwrap();
+        let fake = Case {
+            name: case.name.clone(),
+            text: String::new(),
+            options: case.options.clone(),
+            dem: None,
+            instructions: None,
+            error: None,
+        };
+        let opts = DemOptions {
+            fold_loops: true,
+            ..options(&fake)
+        };
+        match (detector_error_model(&c, &opts), &case.folded, &case.error) {
+            (Ok(dem), Some(_), _) if case.stim_loses_symptoms => {
+                // Stim's decomposition is wrong here; ours must keep every symptom.
+                if keeps_symptoms(&c, &opts, &dem) {
+                    stim_bugs += 1;
+                } else {
+                    failures.push(format!("[{}] decomposition loses symptoms", case.name));
+                }
+            }
+            (Ok(dem), Some(expected), _) => {
+                let got = Value::Array(encode_nested(&dem));
+                if !same(&got, expected) {
+                    let (g, e) = (got.as_array().unwrap(), expected.as_array().unwrap());
+                    let i = (0..g.len().max(e.len())).find(|&i| match (g.get(i), e.get(i)) {
+                        (Some(a), Some(b)) => !same(a, b),
+                        _ => true,
+                    });
+                    let i = i.unwrap();
+                    failures.push(format!(
+                        "[{}] instruction {i} of {}/{} differs:\n  rusq {:?}\n  stim {:?}",
+                        case.name,
+                        g.len(),
+                        e.len(),
+                        g.get(i).map(|v| v.to_string()),
+                        e.get(i).map(|v| v.to_string())
+                    ));
+                    continue;
+                }
+                if mask_probabilities(&dem.to_string())
+                    != mask_probabilities(case.dem.as_ref().unwrap())
+                {
+                    failures.push(format!(
+                        "[{}] text differs:\n{dem}\n--- stim:\n{}",
+                        case.name,
+                        case.dem.as_ref().unwrap()
+                    ));
+                    continue;
+                }
+                folded += dem.has_repeats() as usize;
+                if let Some(flat) = &case.flattened {
+                    let ours = Value::Array(
+                        dem.flattened()
+                            .instructions
+                            .iter()
+                            .map(|i| {
+                                let (kind, args, targets, tag) = encode(i);
+                                serde_json::json!([kind, args, targets, tag])
+                            })
+                            .collect(),
+                    );
+                    if !same(&ours, flat) {
+                        failures.push(format!("[{}] flattened differs", case.name));
+                        continue;
+                    }
+                    flattened += 1;
+                }
+                ok += 1;
+            }
+            (Err(e), None, Some(stim)) => {
+                if error_kind(&e) == error_kind(stim) {
+                    errors += 1;
+                } else {
+                    failures.push(format!(
+                        "[{}] different failures:\n  rusq {e}\n  stim {stim}",
+                        case.name
+                    ));
+                }
+            }
+            (Ok(_), None, Some(stim)) => failures.push(format!(
+                "[{}] stim failed ({stim}) but rusq did not",
+                case.name
+            )),
+            (Err(e), Some(_), _) => failures.push(format!("[{}] rusq failed: {e}", case.name)),
+            _ => unreachable!(),
+        }
+    }
+    let shown: Vec<_> = failures.iter().take(5).cloned().collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cases failed:\n{}",
+        failures.len(),
+        cases.len(),
+        shown.join("\n")
+    );
+    println!(
+        "{ok} folded DEMs identical ({folded} with repeat blocks, {flattened} flattened), {errors} same failures, {stim_bugs} where Stim loses symptoms"
+    );
+    assert_eq!(stim_bugs, 1);
+    assert!(
+        ok > 950 && folded > 200 && flattened > 100 && errors > 80,
+        "{ok} {folded} {flattened} {errors}"
     );
 }

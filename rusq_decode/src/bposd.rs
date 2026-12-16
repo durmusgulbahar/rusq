@@ -575,6 +575,14 @@ impl DemMatrices {
         let mut observables: Vec<u64> = Vec::new();
         let mut priors: Vec<f64> = Vec::new();
         let (mut shift, mut num_detectors, mut num_observables) = (0u64, 0u64, 0u64);
+        // `repeat` blocks are expanded in order, as Stim's `flattened` does.
+        let flat;
+        let dem = if dem.has_repeats() {
+            flat = dem.flattened();
+            &flat
+        } else {
+            dem
+        };
         for inst in &dem.instructions {
             match inst {
                 DemInstruction::Error {
@@ -624,6 +632,7 @@ impl DemMatrices {
                     num_observables = num_observables.max((target & !OBSERVABLE_BIT) + 1);
                 }
                 DemInstruction::ShiftDetectors { shift: s, .. } => shift += s,
+                DemInstruction::Repeat { .. } => unreachable!("flattened above"),
             }
         }
         if num_observables > 64 {
