@@ -551,7 +551,8 @@ mod tests {
         let mut b = a.clone();
         assert!(Arc::ptr_eq(&a.graph, &b.graph));
         let mut c = a.clone();
-        c.add_edge(1, 2, &[], 1.0, None, MergeStrategy::Disallow).unwrap();
+        c.add_edge(1, 2, &[], 1.0, None, MergeStrategy::Disallow)
+            .unwrap();
         assert_eq!((c.num_edges(), a.num_edges()), (3, 2));
         // A clone decodes on its own state.
         assert_eq!(b.decode_with_weight(&[1]).unwrap(), (1, 2.0));

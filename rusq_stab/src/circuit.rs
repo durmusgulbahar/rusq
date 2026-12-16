@@ -273,6 +273,47 @@ impl Circuit {
         Ok(())
     }
 
+    /// Appends `other` (Stim's `circuit += other`): its first instruction fuses into the
+    /// last one here when Stim would fuse them.
+    pub fn extend(&mut self, other: &Circuit) {
+        for item in other.items() {
+            match item {
+                Item::Instruction(i) => self
+                    .append_at_line(i.gate, i.targets, i.args, i.tag, i.line)
+                    .expect("instructions of a circuit are valid"),
+                Item::Repeat {
+                    count,
+                    body,
+                    tag,
+                    line,
+                } => self
+                    .append_repeat_at_line(count, body.clone(), tag, line)
+                    .expect("REPEAT counts of a circuit are valid"),
+            }
+        }
+    }
+
+    /// The circuit repeated `n` times (Stim's `circuit * n`): empty for 0, a copy for 1,
+    /// otherwise a REPEAT block. A circuit that is a single REPEAT block gets its count
+    /// multiplied instead of being nested.
+    pub fn repeated(&self, n: u64) -> Result<Circuit, String> {
+        let mut out = Circuit::new();
+        match n {
+            0 => {}
+            1 => out = self.clone(),
+            _ => match (self.len(), self.items().next()) {
+                (1, Some(Item::Repeat { count, body, .. })) => {
+                    let total = count
+                        .checked_mul(n)
+                        .ok_or("Fused repetition count is too large.")?;
+                    out.append_repeat(total, body.clone(), "")?;
+                }
+                _ => out.append_repeat(n, self.clone(), "")?,
+            },
+        }
+        Ok(out)
+    }
+
     /// Appends a REPEAT block. Stim rejects a count of zero.
     pub fn append_repeat(&mut self, count: u64, body: Circuit, tag: &str) -> Result<(), String> {
         self.append_repeat_at_line(count, body, tag, 0)

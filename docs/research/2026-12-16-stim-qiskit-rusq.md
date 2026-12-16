@@ -590,6 +590,17 @@ only Stim proves "same as Stim"; matching both is evidence of being right.
    - **Qiskit:** Aer is the second oracle for sampling (`benchmarks/pipeline/aer.py`).
 7. Loop folding; code generators incl. qLDPC; qLDPC decoders (IBM `relay-bp`, BP+OSD);
    correlated/hypergraph matching; leakage.
+   - **Code generators: done.**
+     - Stim's generators are ported: the same circuits as `stim.Circuit.generated`.
+     - CSS codes from parity checks: bivariate bicycle (gross) codes, hypergraph
+       products, and memory circuits for any CSS code.
+   - **BP+OSD: done.**
+     - Ported from `ldpc` 2.4. BP is bit-identical, including the LLRs.
+     - OSD equals `ldpc` wherever the LLRs have no ties.
+     - On BB72 it is 40x faster than `ldpc` on one thread, by linear candidate updates.
+     - It fixes `ldpc`'s loss of observables when DEM errors merge: 23% fewer logical
+       errors on color d=3.
+   - **Next:** Relay-BP, loop folding, correlated matching, leakage.
    - Qiskit: gross / bivariate-bicycle code targets (MIR, `Target`).
 8. CLI + JSON; Python bindings; later the agent layer.
    - Qiskit: Sampler V2 / `BitArray` result conventions.

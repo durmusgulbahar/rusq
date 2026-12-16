@@ -15,6 +15,12 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 - Streaming sample + decode (`sample_and_count_logical_errors`), batch-aligned and
   threaded detector sampling (`sample_detectors_range`, `sample_detectors_parallel`),
   and pipeline time/memory benchmarks against Stim, PyMatching and Aer.
+- `rusq_stab::generate`: Stim's example circuits (repetition, surface, color codes),
+  the same as `stim.Circuit.generated`; `Circuit::extend` and `Circuit::repeated`.
+- `rusq_stab::css`: CSS codes from parity checks, bivariate bicycle (gross) and
+  hypergraph-product codes, logical operators, memory circuits for any CSS code.
+- `rusq_decode::BpOsd`: BP+OSD decoder (port of `ldpc` 2.4; BP bit-identical), for qLDPC
+  codes and hyperedge DEMs.
 - `QuantumCircuit::validate()` and `Gate::qubits()`; `RusqError::DuplicateQubit`.
   Simulators, QASM export, the router and the IBM provider reject invalid circuits
   with a clear message.

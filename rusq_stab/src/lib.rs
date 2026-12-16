@@ -5,6 +5,9 @@
 //! - `frame`: Pauli frame simulator sampling detection events.
 //! - `dem`: detector error models, equal to Stim's.
 //! - `tableau`: stabilizer tableau simulator, reference samples, measurement sampling.
+//! - `codes`: example QEC circuits, the same as `stim.Circuit.generated`.
+//! - `css`: CSS codes from parity checks, qLDPC families (bivariate bicycle, hypergraph
+//!   product) and memory-experiment circuits for any CSS code.
 //!
 //! See `docs/research/2026-12-16-stim-qiskit-rusq.md`.
 //!
@@ -17,6 +20,8 @@
 //! ```
 
 pub mod circuit;
+pub mod codes;
+pub mod css;
 pub mod dem;
 pub mod frame;
 pub mod gates;
@@ -25,6 +30,8 @@ pub mod tableau;
 pub mod text;
 
 pub use circuit::{Circuit, Instruction, Issue, Item, Stats, Target};
+pub use codes::{Noise, generate};
+pub use css::CssCode;
 pub use dem::{Dem, DemInstruction, DemOptions, detector_error_model};
 pub use frame::{
     BATCH_SHOTS, DetectorSamples, FrameSim, sample_detectors, sample_detectors_parallel,

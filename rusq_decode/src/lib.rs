@@ -2,6 +2,8 @@
 //!
 //! - [`Matching`]: minimum-weight perfect matching, a Rust port of PyMatching 2's
 //!   sparse blossom. Same predictions and weights as PyMatching, bit for bit.
+//! - [`BpOsd`]: belief propagation + ordered-statistics decoding for qLDPC codes and
+//!   hyperedge DEMs, a port of the `ldpc` package.
 //!
 //! A decoder turns the detectors that fired in one shot into a prediction of which
 //! logical observables flipped. See `docs/research/2026-12-16-stim-qiskit-rusq.md`, step 5.
@@ -23,8 +25,10 @@
 //! assert!(errors < 500); // about 2.8%: two or three of the bits flipped
 //! ```
 
+pub mod bposd;
 pub mod matching;
 
+pub use bposd::{BpMethod, BpOsd, BpOsdOptions, BpSchedule, OsdMethod};
 pub use matching::{Matching, MergeStrategy};
 use rusq_stab::{BATCH_SHOTS, Circuit, DetectorSamples, sample_detectors_range};
 
