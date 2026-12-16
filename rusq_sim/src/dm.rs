@@ -1,6 +1,6 @@
-use rusq_core::{Gate, QuantumCircuit};
 use ndarray::Array2;
 use num_complex::Complex64;
+use rusq_core::{Gate, QuantumCircuit};
 use std::f64::consts::FRAC_1_SQRT_2;
 
 // ─── DensityMatrix ────────────────────────────────────────────────────────
@@ -40,7 +40,11 @@ impl DensityMatrix {
         let (mut p0, mut p1) = (0.0_f64, 0.0_f64);
         for k in 0..dim {
             let prob = self.data[[k, k]].re;
-            if (k >> qubit) & 1 == 0 { p0 += prob; } else { p1 += prob; }
+            if (k >> qubit) & 1 == 0 {
+                p0 += prob;
+            } else {
+                p1 += prob;
+            }
         }
         p0 - p1
     }
@@ -68,72 +72,137 @@ impl DensityMatrix {
 /// sampling is needed — a single `simulate()` call gives the exact mixed state.
 pub struct DensityMatrixSimulator;
 
+/// One classical outcome history and the (unnormalized) state that goes with it.
+/// The trace of `rho` is the probability of reaching this classical state.
+struct Branch {
+    classical: Vec<u8>,
+    rho: DensityMatrix,
+}
+
 impl DensityMatrixSimulator {
-    /// Simulate `circuit` and return the final density matrix.
+    /// Simulate `circuit` and return the exact final density matrix.
     ///
-    /// The circuit must have all parameters bound. Measurement gates collapse
-    /// the density matrix probabilistically; call `probabilities()` on the
-    /// result instead of reading `counts` when exact mixed-state info is needed.
+    /// Mid-circuit measurements are exact: every outcome is kept as a separate
+    /// branch (weighted by its probability) so `if` blocks see the right bit.
+    /// The returned state is the average over all measurement outcomes.
     pub fn simulate(&self, circuit: &QuantumCircuit) -> DensityMatrix {
-        let mut dm = DensityMatrix::zero_state(circuit.num_qubits);
-        // Classical register is tracked for conditional branches, but density
-        // matrix measurement yields the *unconditional* post-measurement state
-        // (weighted average over outcomes), so we track a dummy classical store.
-        let mut classical = vec![0u8; circuit.num_bits];
-        self.execute_instructions(&circuit.instructions, &mut dm, &mut classical);
-        dm
+        crate::assert_valid(circuit);
+        let mut branches = vec![Branch {
+            classical: vec![0; circuit.num_bits],
+            rho: DensityMatrix::zero_state(circuit.num_qubits),
+        }];
+        run(&circuit.instructions, &mut branches);
+
+        let mut total = DensityMatrix::zero_state(circuit.num_qubits);
+        total.data.fill(Complex64::new(0.0, 0.0));
+        for b in branches {
+            total.data += &b.rho.data;
+        }
+        total
     }
+}
 
-    fn execute_instructions(
-        &self,
-        instructions: &[Gate],
-        dm: &mut DensityMatrix,
-        classical: &mut Vec<u8>,
-    ) {
-        for gate in instructions {
-            match gate {
-                Gate::X(t)   => apply_sq(dm, t.0, gate_x()),
-                Gate::Y(t)   => apply_sq(dm, t.0, gate_y()),
-                Gate::Z(t)   => apply_sq(dm, t.0, gate_z()),
-                Gate::H(t)   => apply_sq(dm, t.0, gate_h()),
-
-                Gate::S(t)   => apply_sq(dm, t.0, gate_phase(std::f64::consts::FRAC_PI_2)),
-                Gate::Sdg(t) => apply_sq(dm, t.0, gate_phase(-std::f64::consts::FRAC_PI_2)),
-                Gate::T(t)   => apply_sq(dm, t.0, gate_phase(std::f64::consts::FRAC_PI_4)),
-                Gate::Tdg(t) => apply_sq(dm, t.0, gate_phase(-std::f64::consts::FRAC_PI_4)),
-
-                Gate::RX(t, theta) => apply_sq(dm, t.0, gate_rx(theta.to_f64())),
-                Gate::RY(t, theta) => apply_sq(dm, t.0, gate_ry(theta.to_f64())),
-                Gate::RZ(t, theta) => apply_sq(dm, t.0, gate_rz(theta.to_f64())),
-
-                Gate::CX(c, t)       => apply_cx_dm(dm, c.0, t.0),
-                Gate::CZ(c, t)       => apply_cz_dm(dm, c.0, t.0),
-                Gate::CP(c, t, expr) => apply_cp_dm(dm, c.0, t.0, expr.to_f64()),
-                Gate::SWAP(a, b)     => apply_swap_dm(dm, a.0, b.0),
-                Gate::CCX(c1, c2, t) => apply_ccx_dm(dm, c1.0, c2.0, t.0),
-
-                Gate::Measure(q, c) => measure_dm(dm, q.0, c.0, classical),
-
-                Gate::Reset(q) => reset_dm(dm, q.0),
-
-                Gate::If { condition, then_branch } => {
-                    let (bit, expected) = condition;
-                    let expected_val: u8 = if *expected { 1 } else { 0 };
-                    if classical[bit.0] == expected_val {
-                        self.execute_instructions(then_branch, dm, classical);
+fn run(instructions: &[Gate], branches: &mut Vec<Branch>) {
+    for gate in instructions {
+        match gate {
+            Gate::Measure(q, bit) => {
+                let mut next = Vec::new();
+                for b in branches.drain(..) {
+                    for outcome in [0, 1] {
+                        let rho = project(&b.rho, q.0, outcome);
+                        if trace(&rho) > 1e-15 {
+                            let mut classical = b.classical.clone();
+                            classical[bit.0] = outcome as u8;
+                            add_branch(&mut next, Branch { classical, rho });
+                        }
                     }
                 }
-
-                Gate::Barrier(_) => {}
-
-                // Exact Kraus noise channels
-                Gate::DepolarizingNoise(t, p) => apply_depolarizing(dm, t.0, *p),
-                Gate::BitFlip(t, p)           => apply_bit_flip(dm, t.0, *p),
-                Gate::PhaseFlip(t, p)         => apply_phase_flip(dm, t.0, *p),
-                Gate::AmplitudeDamping(t, p)  => apply_amplitude_damping_dm(dm, t.0, *p),
-                Gate::PhaseDamping(t, p)      => apply_phase_damping_dm(dm, t.0, *p),
+                *branches = next;
+            }
+            Gate::If {
+                condition: (bit, expected),
+                then_branch,
+            } => {
+                let (mut taken, skipped): (Vec<_>, Vec<_>) = branches
+                    .drain(..)
+                    .partition(|b| b.classical[bit.0] == *expected as u8);
+                run(then_branch, &mut taken);
+                *branches = skipped;
+                for b in taken {
+                    add_branch(branches, b);
+                }
+            }
+            _ => {
+                for b in branches.iter_mut() {
+                    apply_gate(&mut b.rho, gate);
+                }
             }
         }
+    }
+}
+
+/// Add `branch`, merging it into an existing branch with the same classical bits.
+fn add_branch(branches: &mut Vec<Branch>, branch: Branch) {
+    match branches
+        .iter_mut()
+        .find(|b| b.classical == branch.classical)
+    {
+        Some(existing) => existing.rho.data += &branch.rho.data,
+        None => branches.push(branch),
+    }
+}
+
+fn trace(dm: &DensityMatrix) -> f64 {
+    dm.data.diag().iter().map(|x| x.re).sum()
+}
+
+/// P ρ P with P = projector onto `qubit` = `outcome` (not renormalized).
+fn project(dm: &DensityMatrix, qubit: usize, outcome: usize) -> DensityMatrix {
+    let mut data = dm.data.clone();
+    for ((i, j), x) in data.indexed_iter_mut() {
+        if (i >> qubit) & 1 != outcome || (j >> qubit) & 1 != outcome {
+            *x = Complex64::new(0.0, 0.0);
+        }
+    }
+    DensityMatrix {
+        data,
+        num_qubits: dm.num_qubits,
+    }
+}
+
+fn apply_gate(dm: &mut DensityMatrix, gate: &Gate) {
+    match gate {
+        Gate::X(t) => apply_sq(dm, t.0, gate_x()),
+        Gate::Y(t) => apply_sq(dm, t.0, gate_y()),
+        Gate::Z(t) => apply_sq(dm, t.0, gate_z()),
+        Gate::H(t) => apply_sq(dm, t.0, gate_h()),
+
+        Gate::S(t) => apply_sq(dm, t.0, gate_phase(std::f64::consts::FRAC_PI_2)),
+        Gate::Sdg(t) => apply_sq(dm, t.0, gate_phase(-std::f64::consts::FRAC_PI_2)),
+        Gate::T(t) => apply_sq(dm, t.0, gate_phase(std::f64::consts::FRAC_PI_4)),
+        Gate::Tdg(t) => apply_sq(dm, t.0, gate_phase(-std::f64::consts::FRAC_PI_4)),
+
+        Gate::RX(t, theta) => apply_sq(dm, t.0, gate_rx(theta.to_f64())),
+        Gate::RY(t, theta) => apply_sq(dm, t.0, gate_ry(theta.to_f64())),
+        Gate::RZ(t, theta) => apply_sq(dm, t.0, gate_rz(theta.to_f64())),
+
+        Gate::CX(c, t) => apply_cx_dm(dm, c.0, t.0),
+        Gate::CZ(c, t) => apply_cz_dm(dm, c.0, t.0),
+        Gate::CP(c, t, expr) => apply_cp_dm(dm, c.0, t.0, expr.to_f64()),
+        Gate::SWAP(a, b) => apply_swap_dm(dm, a.0, b.0),
+        Gate::CCX(c1, c2, t) => apply_ccx_dm(dm, c1.0, c2.0, t.0),
+
+        Gate::Reset(q) => reset_dm(dm, q.0),
+        Gate::Barrier(_) => {}
+
+        // Exact Kraus noise channels
+        Gate::DepolarizingNoise(t, p) => apply_depolarizing(dm, t.0, *p),
+        Gate::BitFlip(t, p) => apply_bit_flip(dm, t.0, *p),
+        Gate::PhaseFlip(t, p) => apply_phase_flip(dm, t.0, *p),
+        Gate::AmplitudeDamping(t, p) => apply_amplitude_damping_dm(dm, t.0, *p),
+        Gate::PhaseDamping(t, p) => apply_phase_damping_dm(dm, t.0, *p),
+
+        Gate::Measure(..) | Gate::If { .. } => unreachable!("handled in run()"),
     }
 }
 
@@ -152,10 +221,10 @@ fn apply_sq(dm: &mut DensityMatrix, qubit: usize, u: [[Complex64; 2]; 2]) {
         for i in 0..dim {
             if (i >> qubit) & 1 == 0 {
                 let i1 = i | (1 << qubit);
-                let v0 = dm.data[[i,  j]];
+                let v0 = dm.data[[i, j]];
                 let v1 = dm.data[[i1, j]];
-                dm.data[[i,  j]] = u[0][0]*v0 + u[0][1]*v1;
-                dm.data[[i1, j]] = u[1][0]*v0 + u[1][1]*v1;
+                dm.data[[i, j]] = u[0][0] * v0 + u[0][1] * v1;
+                dm.data[[i1, j]] = u[1][0] * v0 + u[1][1] * v1;
             }
         }
     }
@@ -168,10 +237,10 @@ fn apply_sq(dm: &mut DensityMatrix, qubit: usize, u: [[Complex64; 2]; 2]) {
         for j in 0..dim {
             if (j >> qubit) & 1 == 0 {
                 let j1 = j | (1 << qubit);
-                let v0 = dm.data[[i, j ]];
+                let v0 = dm.data[[i, j]];
                 let v1 = dm.data[[i, j1]];
-                dm.data[[i, j ]] = u[0][0].conj()*v0 + u[0][1].conj()*v1;
-                dm.data[[i, j1]] = u[1][0].conj()*v0 + u[1][1].conj()*v1;
+                dm.data[[i, j]] = u[0][0].conj() * v0 + u[0][1].conj() * v1;
+                dm.data[[i, j1]] = u[1][0].conj() * v0 + u[1][1].conj() * v1;
             }
         }
     }
@@ -188,7 +257,7 @@ fn apply_kraus1(dm: &mut DensityMatrix, qubit: usize, kraus: &[[[Complex64; 2]; 
     let dim = 1 << dm.num_qubits;
     let mut out = Array2::<Complex64>::zeros((dim, dim));
 
-    for k in &kraus[..] {
+    for k in kraus {
         // Compute K ρ K†: start with a fresh copy of dm.data
         let mut tmp = dm.data.clone();
 
@@ -197,10 +266,10 @@ fn apply_kraus1(dm: &mut DensityMatrix, qubit: usize, kraus: &[[[Complex64; 2]; 
             for i in 0..dim {
                 if (i >> qubit) & 1 == 0 {
                     let i1 = i | (1 << qubit);
-                    let v0 = tmp[[i,  j]];
+                    let v0 = tmp[[i, j]];
                     let v1 = tmp[[i1, j]];
-                    tmp[[i,  j]] = k[0][0]*v0 + k[0][1]*v1;
-                    tmp[[i1, j]] = k[1][0]*v0 + k[1][1]*v1;
+                    tmp[[i, j]] = k[0][0] * v0 + k[0][1] * v1;
+                    tmp[[i1, j]] = k[1][0] * v0 + k[1][1] * v1;
                 }
             }
         }
@@ -213,10 +282,10 @@ fn apply_kraus1(dm: &mut DensityMatrix, qubit: usize, kraus: &[[[Complex64; 2]; 
             for j in 0..dim {
                 if (j >> qubit) & 1 == 0 {
                     let j1 = j | (1 << qubit);
-                    let v0 = tmp[[i, j ]];
+                    let v0 = tmp[[i, j]];
                     let v1 = tmp[[i, j1]];
-                    tmp[[i, j ]] = k[0][0].conj()*v0 + k[0][1].conj()*v1;
-                    tmp[[i, j1]] = k[1][0].conj()*v0 + k[1][1].conj()*v1;
+                    tmp[[i, j]] = k[0][0].conj() * v0 + k[0][1].conj() * v1;
+                    tmp[[i, j1]] = k[1][0].conj() * v0 + k[1][1].conj() * v1;
                 }
             }
         }
@@ -240,17 +309,23 @@ fn permute_index(idx: usize, qa: usize, qb: usize) -> usize {
 }
 
 fn apply_cx_dm(dm: &mut DensityMatrix, ctrl: usize, tgt: usize) {
-    apply_controlled_perm(dm, ctrl, tgt, |t_idx, qubit| {
-        t_idx ^ (1 << qubit)
-    });
+    apply_controlled_perm(dm, ctrl, tgt, |t_idx, qubit| t_idx ^ (1 << qubit));
 }
 
 fn apply_cz_dm(dm: &mut DensityMatrix, ctrl: usize, tgt: usize) {
     let dim = 1 << dm.num_qubits;
     for i in 0..dim {
         for j in 0..dim {
-            let sign_i = if (i >> ctrl) & 1 == 1 && (i >> tgt) & 1 == 1 { -1.0 } else { 1.0 };
-            let sign_j = if (j >> ctrl) & 1 == 1 && (j >> tgt) & 1 == 1 { -1.0 } else { 1.0 };
+            let sign_i = if (i >> ctrl) & 1 == 1 && (i >> tgt) & 1 == 1 {
+                -1.0
+            } else {
+                1.0
+            };
+            let sign_j = if (j >> ctrl) & 1 == 1 && (j >> tgt) & 1 == 1 {
+                -1.0
+            } else {
+                1.0
+            };
             dm.data[[i, j]] *= sign_i * sign_j;
         }
     }
@@ -261,8 +336,16 @@ fn apply_cp_dm(dm: &mut DensityMatrix, ctrl: usize, tgt: usize, theta: f64) {
     let phase = Complex64::from_polar(1.0, theta);
     for i in 0..dim {
         for j in 0..dim {
-            let ph_i = if (i >> ctrl) & 1 == 1 && (i >> tgt) & 1 == 1 { phase } else { Complex64::new(1.0, 0.0) };
-            let ph_j = if (j >> ctrl) & 1 == 1 && (j >> tgt) & 1 == 1 { phase.conj() } else { Complex64::new(1.0, 0.0) };
+            let ph_i = if (i >> ctrl) & 1 == 1 && (i >> tgt) & 1 == 1 {
+                phase
+            } else {
+                Complex64::new(1.0, 0.0)
+            };
+            let ph_j = if (j >> ctrl) & 1 == 1 && (j >> tgt) & 1 == 1 {
+                phase.conj()
+            } else {
+                Complex64::new(1.0, 0.0)
+            };
             dm.data[[i, j]] *= ph_i * ph_j;
         }
     }
@@ -319,72 +402,27 @@ where
     dm.data = out;
 }
 
-// ─── Measurement ─────────────────────────────────────────────────────────
-//
-// Post-measurement state (deterministic collapse to the most likely outcome,
-// then renormalize). For full shot-based statistics use StatevectorSimulator.
-// Here we collapse to the higher-probability outcome to keep the simulation
-// deterministic, which is useful for verifying circuit structure.
-
-fn measure_dm(dm: &mut DensityMatrix, qubit: usize, bit: usize, classical: &mut Vec<u8>) {
-    let dim = 1 << dm.num_qubits;
-
-    let prob_1: f64 = (0..dim)
-        .filter(|&k| (k >> qubit) & 1 == 1)
-        .map(|k| dm.data[[k, k]].re)
-        .sum();
-
-    // Collapse to more probable outcome
-    let outcome = if prob_1 >= 0.5 { 1usize } else { 0usize };
-    if bit < classical.len() {
-        classical[bit] = outcome as u8;
-    }
-
-    // Zero out the other subspace and renormalize
-    for i in 0..dim {
-        for j in 0..dim {
-            if (i >> qubit) & 1 != outcome || (j >> qubit) & 1 != outcome {
-                dm.data[[i, j]] = Complex64::new(0.0, 0.0);
-            }
-        }
-    }
-
-    let tr: f64 = (0..dim)
-        .filter(|&k| (k >> qubit) & 1 == outcome)
-        .map(|k| dm.data[[k, k]].re)
-        .sum();
-    if tr > 1e-15 {
-        dm.data.mapv_inplace(|x| x / tr);
-    }
-}
-
 // ─── Reset ────────────────────────────────────────────────────────────────
 
 fn reset_dm(dm: &mut DensityMatrix, qubit: usize) {
+    // ρ → K0 ρ K0† + K1 ρ K1†  with  K0 = |0⟩⟨0|, K1 = |0⟩⟨1|
+    // ⇒ ρ'[i0, j0] = ρ[i0, j0] + ρ[i1, j1]  (only blocks with bit = 0 survive)
     let dim = 1 << dm.num_qubits;
     let mut out = Array2::<Complex64>::zeros((dim, dim));
-
-    // Σ_{m=0,1} |0⟩⟨m| ρ |m⟩⟨0| — fold both |0⟩ and |1⟩ contributions into |0⟩
-    for i in 0..dim {
-        for j in 0..dim {
-            let i0 = i & !(1 << qubit);
-            let j0 = j & !(1 << qubit);
-            if (i >> qubit) & 1 == 0 && (j >> qubit) & 1 == 0 {
-                // Accumulate all (i, j) combinations with bit qubit cleared
-                let i1 = i | (1 << qubit);
-                let j1 = j | (1 << qubit);
-                out[[i0, j0]] += dm.data[[i, j]] + dm.data[[i1, j]]
-                                + dm.data[[i, j1]] + dm.data[[i1, j1]];
-            }
+    let bit = 1 << qubit;
+    for i in (0..dim).filter(|i| i & bit == 0) {
+        for j in (0..dim).filter(|j| j & bit == 0) {
+            out[[i, j]] = dm.data[[i, j]] + dm.data[[i | bit, j | bit]];
         }
     }
-
     dm.data = out;
 }
 
 // ─── Exact Noise Channels ────────────────────────────────────────────────
 
-fn c(re: f64, im: f64) -> Complex64 { Complex64::new(re, im) }
+fn c(re: f64, im: f64) -> Complex64 {
+    Complex64::new(re, im)
+}
 
 fn apply_depolarizing(dm: &mut DensityMatrix, qubit: usize, p: f64) {
     // ρ → (1-p)ρ + (p/3)(XρX + YρY + ZρZ)
@@ -392,10 +430,10 @@ fn apply_depolarizing(dm: &mut DensityMatrix, qubit: usize, p: f64) {
     let s = (p / 3.0).sqrt();
     let r = (1.0 - p).sqrt();
     let kraus: [[[Complex64; 2]; 2]; 4] = [
-        [[c(r,0.0), c(0.0,0.0)], [c(0.0,0.0), c(r,0.0)]],          // √(1-p) I
-        [[c(0.0,0.0), c(s,0.0)], [c(s,0.0),   c(0.0,0.0)]],         // √(p/3) X
-        [[c(0.0,0.0), c(0.0,-s)],[c(0.0,s),   c(0.0,0.0)]],         // √(p/3) Y
-        [[c(s,0.0),  c(0.0,0.0)],[c(0.0,0.0), c(-s,0.0)]],          // √(p/3) Z
+        [[c(r, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(r, 0.0)]], // √(1-p) I
+        [[c(0.0, 0.0), c(s, 0.0)], [c(s, 0.0), c(0.0, 0.0)]], // √(p/3) X
+        [[c(0.0, 0.0), c(0.0, -s)], [c(0.0, s), c(0.0, 0.0)]], // √(p/3) Y
+        [[c(s, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(-s, 0.0)]], // √(p/3) Z
     ];
     apply_kraus1(dm, qubit, &kraus);
 }
@@ -405,8 +443,8 @@ fn apply_bit_flip(dm: &mut DensityMatrix, qubit: usize, p: f64) {
     let r = (1.0 - p).sqrt();
     let s = p.sqrt();
     let kraus: [[[Complex64; 2]; 2]; 2] = [
-        [[c(r,0.0), c(0.0,0.0)], [c(0.0,0.0), c(r,0.0)]],
-        [[c(0.0,0.0), c(s,0.0)], [c(s,0.0),   c(0.0,0.0)]],
+        [[c(r, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(r, 0.0)]],
+        [[c(0.0, 0.0), c(s, 0.0)], [c(s, 0.0), c(0.0, 0.0)]],
     ];
     apply_kraus1(dm, qubit, &kraus);
 }
@@ -416,8 +454,8 @@ fn apply_phase_flip(dm: &mut DensityMatrix, qubit: usize, p: f64) {
     let r = (1.0 - p).sqrt();
     let s = p.sqrt();
     let kraus: [[[Complex64; 2]; 2]; 2] = [
-        [[c(r, 0.0), c(0.0,  0.0)], [c(0.0, 0.0), c(r,  0.0)]],
-        [[c(s, 0.0), c(0.0,  0.0)], [c(0.0, 0.0), c(-s, 0.0)]],
+        [[c(r, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(r, 0.0)]],
+        [[c(s, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(-s, 0.0)]],
     ];
     apply_kraus1(dm, qubit, &kraus);
 }
@@ -425,7 +463,10 @@ fn apply_phase_flip(dm: &mut DensityMatrix, qubit: usize, p: f64) {
 fn apply_amplitude_damping_dm(dm: &mut DensityMatrix, qubit: usize, p: f64) {
     // K0 = [[1, 0], [0, √(1-p)]],  K1 = [[0, √p], [0, 0]]
     let kraus: [[[Complex64; 2]; 2]; 2] = [
-        [[c(1.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c((1.0-p).sqrt(), 0.0)]],
+        [
+            [c(1.0, 0.0), c(0.0, 0.0)],
+            [c(0.0, 0.0), c((1.0 - p).sqrt(), 0.0)],
+        ],
         [[c(0.0, 0.0), c(p.sqrt(), 0.0)], [c(0.0, 0.0), c(0.0, 0.0)]],
     ];
     apply_kraus1(dm, qubit, &kraus);
@@ -434,7 +475,10 @@ fn apply_amplitude_damping_dm(dm: &mut DensityMatrix, qubit: usize, p: f64) {
 fn apply_phase_damping_dm(dm: &mut DensityMatrix, qubit: usize, p: f64) {
     // K0 = [[1, 0], [0, √(1-p)]],  K1 = [[0, 0], [0, √p]]
     let kraus: [[[Complex64; 2]; 2]; 2] = [
-        [[c(1.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c((1.0-p).sqrt(), 0.0)]],
+        [
+            [c(1.0, 0.0), c(0.0, 0.0)],
+            [c(0.0, 0.0), c((1.0 - p).sqrt(), 0.0)],
+        ],
         [[c(0.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(p.sqrt(), 0.0)]],
     ];
     apply_kraus1(dm, qubit, &kraus);
@@ -443,41 +487,36 @@ fn apply_phase_damping_dm(dm: &mut DensityMatrix, qubit: usize, p: f64) {
 // ─── Unitary Matrices ─────────────────────────────────────────────────────
 
 fn gate_x() -> [[Complex64; 2]; 2] {
-    [[c(0.0,0.0), c(1.0,0.0)],
-     [c(1.0,0.0), c(0.0,0.0)]]
+    [[c(0.0, 0.0), c(1.0, 0.0)], [c(1.0, 0.0), c(0.0, 0.0)]]
 }
 fn gate_y() -> [[Complex64; 2]; 2] {
-    [[c(0.0,0.0), c(0.0,-1.0)],
-     [c(0.0,1.0), c(0.0, 0.0)]]
+    [[c(0.0, 0.0), c(0.0, -1.0)], [c(0.0, 1.0), c(0.0, 0.0)]]
 }
 fn gate_z() -> [[Complex64; 2]; 2] {
-    [[c(1.0,0.0), c(0.0,0.0)],
-     [c(0.0,0.0), c(-1.0,0.0)]]
+    [[c(1.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(-1.0, 0.0)]]
 }
 fn gate_h() -> [[Complex64; 2]; 2] {
     let s = FRAC_1_SQRT_2;
-    [[c(s,0.0), c(s, 0.0)],
-     [c(s,0.0), c(-s,0.0)]]
+    [[c(s, 0.0), c(s, 0.0)], [c(s, 0.0), c(-s, 0.0)]]
 }
 fn gate_phase(theta: f64) -> [[Complex64; 2]; 2] {
     let e = Complex64::from_polar(1.0, theta);
-    [[c(1.0,0.0), c(0.0,0.0)],
-     [c(0.0,0.0), e]]
+    [[c(1.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), e]]
 }
 fn gate_rx(theta: f64) -> [[Complex64; 2]; 2] {
-    let cos = Complex64::new((theta/2.0).cos(), 0.0);
-    let sin = Complex64::new(0.0, -(theta/2.0).sin());
+    let cos = Complex64::new((theta / 2.0).cos(), 0.0);
+    let sin = Complex64::new(0.0, -(theta / 2.0).sin());
     [[cos, sin], [sin, cos]]
 }
 fn gate_ry(theta: f64) -> [[Complex64; 2]; 2] {
-    let cos = Complex64::new((theta/2.0).cos(),  0.0);
-    let sin = Complex64::new((theta/2.0).sin(),  0.0);
+    let cos = Complex64::new((theta / 2.0).cos(), 0.0);
+    let sin = Complex64::new((theta / 2.0).sin(), 0.0);
     [[cos, -sin], [sin, cos]]
 }
 fn gate_rz(theta: f64) -> [[Complex64; 2]; 2] {
-    let ep = Complex64::from_polar(1.0,  theta/2.0);
-    let em = Complex64::from_polar(1.0, -theta/2.0);
-    [[em, c(0.0,0.0)], [c(0.0,0.0), ep]]
+    let ep = Complex64::from_polar(1.0, theta / 2.0);
+    let em = Complex64::from_polar(1.0, -theta / 2.0);
+    [[em, c(0.0, 0.0)], [c(0.0, 0.0), ep]]
 }
 
 // ─── Unit Tests ───────────────────────────────────────────────────────────
@@ -487,12 +526,18 @@ mod tests {
     use super::*;
     use rusq_core::QuantumCircuit;
 
-    fn approx(a: f64, b: f64) -> bool { (a - b).abs() < 1e-9 }
+    fn approx(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
 
     #[test]
     fn test_zero_state_purity() {
         let dm = DensityMatrix::zero_state(1);
-        assert!(approx(dm.purity(), 1.0), "pure state purity = {}", dm.purity());
+        assert!(
+            approx(dm.purity(), 1.0),
+            "pure state purity = {}",
+            dm.purity()
+        );
     }
 
     #[test]

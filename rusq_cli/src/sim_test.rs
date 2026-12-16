@@ -1,15 +1,16 @@
 use rusq_core::QuantumCircuit;
 use rusq_sim::StatevectorSimulator;
-use std::time::Instant; // Süre ölçümü için gerekli modül
+use std::time::Instant;
 pub fn sim_test() {
     println!("=== Rusq: 3-Qubit Repetition Code QEC Demo ===\n");
 
-
     // We choose a physical error rate p=0.375 (derived from Qiskit's depolarizing channel with p=0.5)
     // This is a high error rate to clearly demonstrate the error correction capability of the code.
-    //qiskit te eğer error rate 0.5 verirsek  p olasılığı durumu tamamen karışık duruma sokuyor
-    //I = 1 - 3p/4, X = Y = Z = p/4. Yani p=0.5 için I = 0.125, X=Y=Z=0.125 oluyor ve bu da tamamen karışık bir durum yaratıyor.
-    //ama rusq için durum şu şekilde oluyor  X Y Z hataları için  p/3 olasılık veriyor p = 0.5 için I = 1 - p = 0.5, X=Y=Z=0.1667 oluyor ve bu da hataların etkisini azaltıyor.
+    //
+    // Convention difference:
+    // - Qiskit depolarizing(p): I = 1 - 3p/4, X = Y = Z = p/4  (p=0.5 -> I = 0.625, X = Y = Z = 0.125)
+    // - Rusq depolarizing(p):   I = 1 - p,    X = Y = Z = p/3
+    // So Rusq p = 0.75 * Qiskit p gives the same channel (0.375 -> X = Y = Z = 0.125).
     let qiskit_p = 0.5;
     let error_rate = qiskit_p * 0.75; // 0.375
     let shots = 1000000;
@@ -28,18 +29,18 @@ pub fn sim_test() {
 
     // Classical register layout: syndrome[0,1] then result[0,1,2]
     // Success: result bits (positions 2,3,4) are all '0'
-    let success_count: usize = result.counts.iter()
+    let success_count: usize = result
+        .counts
+        .iter()
         .filter(|(bits, _)| bits.len() == 5 && &bits[2..] == "000")
         .map(|(_, &count)| count)
         .sum();
     let fail_count = shots - success_count;
 
     let duration = start_time.elapsed();
-    
-    println!("\n=== SÜRE ÖLÇÜM SONUÇLARI ===");
-    // as_secs_f64() ile süreyi küsuratlı saniye cinsinden alıyoruz
-    println!("Rust (rusq) net simülasyon süresi: {:.4} saniye", duration.as_secs_f64());
 
+    println!("\n=== TIMING ===");
+    println!("Rusq simulation time: {:.4} s", duration.as_secs_f64());
 
     println!("\n=== RESULTS ===");
     println!("Total shots:             {}", shots);
@@ -62,9 +63,12 @@ pub fn sim_test() {
     pairs.sort_by(|a, b| b.1.cmp(a.1));
     for (outcome, count) in pairs.iter().take(6) {
         let syndrome = &outcome[..2];
-        let data     = &outcome[2..];
+        let data = &outcome[2..];
         let pct = **count as f64 / shots as f64 * 100.0;
-        println!("  syndrome={} data={} : {:4}  ({:.1}%)", syndrome, data, count, pct);
+        println!(
+            "  syndrome={} data={} : {:4}  ({:.1}%)",
+            syndrome, data, count, pct
+        );
     }
 }
 
@@ -80,10 +84,10 @@ pub fn sim_test() {
 fn build_repetition_code(p: f64) -> QuantumCircuit {
     let mut qc = QuantumCircuit::new();
 
-    let data     = qc.add_register("data",    3);
-    let ancilla  = qc.add_register("ancilla", 2);
+    let data = qc.add_register("data", 3);
+    let ancilla = qc.add_register("ancilla", 2);
     let syndrome = qc.add_classical_register("syndrome", 2);
-    let result   = qc.add_classical_register("result",   3);
+    let result = qc.add_classical_register("result", 3);
 
     let d0 = data;
     let d1 = data + 1;

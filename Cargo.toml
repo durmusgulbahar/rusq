@@ -1,13 +1,39 @@
-# Cargo.toml (Root)
 [workspace]
 members = [
     "rusq_core",        # IR layer
-    "rusq_sim",         # Statevector simulator
+    "rusq_sim",         # Statevector & density-matrix simulators
     "rusq_qasm",        # OpenQASM 3.0 backend
     "rusq_transpile",   # Transpiler: layout, routing, optimization passes
     "rusq_algorithms",  # QFT, Grover, QAOA and other quantum algorithms
     "rusq_providers",   # Cloud & local hardware backends (IBM Quantum, local sim)
+    "rusq_stab",        # Stabilizer / QEC layer: .stim circuits, frame & tableau simulators
     "rusq_cli",         # Demo / integration tests
 ]
-
 resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/durmusgulbahar/rusq"
+authors = ["Durmus Gulbahar"]
+keywords = ["quantum", "quantum-computing", "simulator", "qec", "openqasm"]
+categories = ["science", "simulation"]
+
+[workspace.dependencies]
+rusq_core       = { path = "rusq_core", version = "0.1.0" }
+rusq_sim        = { path = "rusq_sim", version = "0.1.0" }
+rusq_qasm       = { path = "rusq_qasm", version = "0.1.0" }
+rusq_transpile  = { path = "rusq_transpile", version = "0.1.0" }
+rusq_algorithms = { path = "rusq_algorithms", version = "0.1.0" }
+rusq_providers  = { path = "rusq_providers", version = "0.1.0" }
+rusq_stab       = { path = "rusq_stab", version = "0.1.0" }
+
+thiserror   = "2"
+ndarray     = "0.15"
+num-complex = "0.4"
+rand        = "0.8"
+rayon       = "1.10"
+reqwest     = { version = "0.12", features = ["blocking", "json"] }
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"

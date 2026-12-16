@@ -1,16 +1,22 @@
 [package]
 name = "rusq_providers"
-version = "0.1.0"
-edition = "2021"
+description = "Execution providers (local simulator, IBM Quantum) for Rusq"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-rusq_core = { path = "../rusq_core" }
-rusq_sim  = { path = "../rusq_sim" }
-rusq_qasm = { path = "../rusq_qasm" }
-reqwest   = { version = "0.12", features = ["blocking", "json"] }
-serde     = { version = "1", features = ["derive"] }
-serde_json = "1"
-thiserror = "2"
+rusq_core = { workspace = true }
+rusq_sim = { workspace = true }
+rusq_qasm = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
-rusq_algorithms = { path = "../rusq_algorithms" }
+rusq_algorithms = { workspace = true }

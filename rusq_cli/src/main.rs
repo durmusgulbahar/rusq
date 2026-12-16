@@ -1,5 +1,5 @@
 use rusq_algorithms::{grover, optimal_iterations};
-use rusq_core::{QuantumCircuit, draw_circuit};
+use rusq_core::QuantumCircuit;
 use rusq_qasm::{OpenQasm3Generator, QuantumBackend};
 use rusq_sim::StatevectorSimulator;
 mod optimizer;
@@ -14,21 +14,27 @@ fn main() {
     //run_named_register_demo();
 }
 
-
 fn run_grover_demo() {
     let iters = optimal_iterations(3);
-    let circuit = grover(3, 5, iters);
+    let mut circuit = grover(3, 5, iters);
+    circuit.measure_all();
     let simulator = StatevectorSimulator;
     let shots = 1000;
     let result = simulator.run(&circuit, shots);
-    
+
     println!("{}", circuit.draw());
     println!("\n=== RESULTS ===");
     println!("Total shots:             {}", shots);
-    //çıktı olarak istenenleri vermiyor.
-    println!("{}", result.counts.iter().map(|(bits, count)| format!("|{}> : {}", bits, count)).collect::<Vec<_>>().join("\n"));
+    println!(
+        "{}",
+        result
+            .counts
+            .iter()
+            .map(|(bits, count)| format!("|{}> : {}", bits, count))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
 }
-
 
 #[allow(dead_code)]
 fn run_qec_demo() {

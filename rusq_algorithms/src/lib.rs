@@ -5,9 +5,10 @@ use std::f64::consts::PI;
 
 /// Quantum Fourier Transform on `n` qubits.
 ///
-/// The output qubit ordering matches the standard convention:
-/// qubit 0 holds the most-significant bit of the frequency register.
-/// A bit-reversal SWAP layer at the end enforces this ordering.
+/// Uses the same little-endian convention as the rest of Rusq (qubit 0 is the
+/// least-significant bit), so for a basis state |x⟩:
+///
+/// QFT|x⟩ = 1/√N · Σ_k e^{2πi·xk/N} |k⟩,  N = 2ⁿ.
 ///
 /// Gate count: n Hadamards + n(n-1)/2 CP gates + ⌊n/2⌋ SWAPs.
 ///
@@ -22,16 +23,15 @@ pub fn qft(n: usize) -> QuantumCircuit {
     let mut qc = QuantumCircuit::new();
     qc.add_register("q", n);
 
-    for i in 0..n {
+    // Start from the most-significant qubit
+    for i in (0..n).rev() {
         qc.h(i);
-        for j in 1..(n - i) {
-            // CP(π / 2^j) controlled from qubit (i+j) onto qubit i
-            let theta = PI / (1_u64 << j) as f64;
-            qc.cp(i + j, i, theta);
+        for j in (0..i).rev() {
+            qc.cp(j, i, PI / (1_u64 << (i - j)) as f64);
         }
     }
 
-    // Bit-reversal: swap qubit pairs to restore standard ordering
+    // Bit reversal
     for i in 0..n / 2 {
         qc.swap(i, n - 1 - i);
     }
@@ -39,25 +39,20 @@ pub fn qft(n: usize) -> QuantumCircuit {
     qc
 }
 
-/// Inverse QFT (QFT†) on `n` qubits.
-///
-/// Reverses the bit-reversal SWAPs first, then applies inverse rotations
-/// and Hadamards in reverse order.
+/// Inverse QFT (QFT†) on `n` qubits: the gates of [`qft`] in reverse order
+/// with negated angles.
 pub fn inverse_qft(n: usize) -> QuantumCircuit {
     assert!(n >= 1, "Inverse QFT requires at least 1 qubit");
     let mut qc = QuantumCircuit::new();
     qc.add_register("q", n);
 
-    // Undo bit-reversal
     for i in 0..n / 2 {
         qc.swap(i, n - 1 - i);
     }
 
-    // Reverse QFT stages with negated angles
-    for i in (0..n).rev() {
-        for j in (1..(n - i)).rev() {
-            let theta = -PI / (1_u64 << j) as f64;
-            qc.cp(i + j, i, theta);
+    for i in 0..n {
+        for j in 0..i {
+            qc.cp(j, i, -PI / (1_u64 << (i - j)) as f64);
         }
         qc.h(i);
     }
@@ -73,8 +68,12 @@ pub fn inverse_qft(n: usize) -> QuantumCircuit {
 /// qubits or a custom multi-controlled-Z.
 pub fn grover_oracle(n_qubits: usize, target: usize) -> QuantumCircuit {
     assert!(
-        n_qubits >= 1 && n_qubits <= 3,
+        (1..=3).contains(&n_qubits),
         "grover_oracle: supports 1–3 qubits (n={n_qubits} requires ancilla, not yet implemented)"
+    );
+    assert!(
+        target < (1 << n_qubits),
+        "grover_oracle: target {target} does not fit in {n_qubits} qubits"
     );
     let mut qc = QuantumCircuit::new();
     qc.add_register("q", n_qubits);
@@ -112,17 +111,19 @@ pub fn grover_oracle(n_qubits: usize, target: usize) -> QuantumCircuit {
 /// ```
 pub fn grover(n_qubits: usize, target: usize, iterations: usize) -> QuantumCircuit {
     assert!(
-        n_qubits >= 1 && n_qubits <= 3,
+        (1..=3).contains(&n_qubits),
         "grover: supports 1–3 qubits (n={n_qubits} requires ancilla, not yet implemented)"
     );
-    let oracle    = grover_oracle(n_qubits, target);
+    let oracle = grover_oracle(n_qubits, target);
     let diffusion = grover_diffusion(n_qubits);
 
     let mut qc = QuantumCircuit::new();
     qc.add_register("q", n_qubits);
 
     // Equal superposition
-    for i in 0..n_qubits { qc.h(i); }
+    for i in 0..n_qubits {
+        qc.h(i);
+    }
 
     for _ in 0..iterations {
         qc.compose(&oracle);
@@ -132,10 +133,15 @@ pub fn grover(n_qubits: usize, target: usize, iterations: usize) -> QuantumCircu
     qc
 }
 
-/// Optimal Grover iterations for `n_qubits` with a single solution: ⌊π/4 · √(2ⁿ)⌋.
+/// Optimal Grover iterations for `n_qubits` with a single solution.
+///
+/// After k iterations the success probability is sin²((2k+1)θ) with
+/// θ = asin(1/√N); it is maximal at k = ⌊π / (4θ)⌋.
+/// (The common shortcut round(π/4·√N) is wrong for small N, e.g. N = 4.)
 pub fn optimal_iterations(n_qubits: usize) -> usize {
-    let n = 1_usize << n_qubits;
-    (PI / 4.0 * (n as f64).sqrt()).round() as usize
+    let n = (1_usize << n_qubits) as f64;
+    let theta = (1.0 / n.sqrt()).asin();
+    (PI / (4.0 * theta)).floor() as usize
 }
 
 /// Grover diffusion operator: 2|ψ⟩⟨ψ| − I
@@ -143,11 +149,19 @@ fn grover_diffusion(n: usize) -> QuantumCircuit {
     let mut qc = QuantumCircuit::new();
     qc.add_register("q", n);
 
-    for i in 0..n { qc.h(i); }
-    for i in 0..n { qc.x(i); }
+    for i in 0..n {
+        qc.h(i);
+    }
+    for i in 0..n {
+        qc.x(i);
+    }
     mcz(&mut qc, n);
-    for i in 0..n { qc.x(i); }
-    for i in 0..n { qc.h(i); }
+    for i in 0..n {
+        qc.x(i);
+    }
+    for i in 0..n {
+        qc.h(i);
+    }
 
     qc
 }
@@ -158,7 +172,11 @@ fn mcz(qc: &mut QuantumCircuit, n: usize) {
     match n {
         1 => qc.z(0),
         2 => qc.cz(0, 1),
-        3 => { qc.h(2); qc.ccx(0, 1, 2); qc.h(2); }
+        3 => {
+            qc.h(2);
+            qc.ccx(0, 1, 2);
+            qc.h(2);
+        }
         _ => panic!("mcz: n={n} requires ancilla (not yet supported)"),
     }
 }
@@ -190,11 +208,7 @@ fn mcz(qc: &mut QuantumCircuit, n: usize) {
 /// let bound = circuit.bind(&params).unwrap();
 /// assert_eq!(bound.parameters().len(), 0);
 /// ```
-pub fn qaoa_maxcut(
-    edges: &[(usize, usize)],
-    n_qubits: usize,
-    p_layers: usize,
-) -> QuantumCircuit {
+pub fn qaoa_maxcut(edges: &[(usize, usize)], n_qubits: usize, p_layers: usize) -> QuantumCircuit {
     assert!(p_layers >= 1, "QAOA requires at least 1 layer");
 
     let gammas: Vec<Parameter> = (0..p_layers)
@@ -208,7 +222,9 @@ pub fn qaoa_maxcut(
     qc.add_register("q", n_qubits);
 
     // Initial state: uniform superposition |+⟩^⊗n
-    for i in 0..n_qubits { qc.h(i); }
+    for i in 0..n_qubits {
+        qc.h(i);
+    }
 
     for layer in 0..p_layers {
         // ── Problem unitary U_C(γ) ─────────────────────────────────────
@@ -277,12 +293,27 @@ mod tests {
 
     #[test]
     fn test_optimal_iterations() {
-        // 1 qubit (2 states): ⌊π/4 · √2⌋ = 1
         assert_eq!(optimal_iterations(1), 1);
-        // 2 qubits (4 states): ⌊π/4 · 2⌋ = 1
-        assert_eq!(optimal_iterations(2), 2);
-        // 3 qubits (8 states): ⌊π/4 · 2√2⌋ = 2
+        // N = 4: θ = π/6, one iteration gives sin²(π/2) = 1 exactly
+        assert_eq!(optimal_iterations(2), 1);
         assert_eq!(optimal_iterations(3), 2);
+    }
+
+    /// The chosen k is the first peak of sin²((2k+1)θ): no smaller k and not the
+    /// next one does better. (Much later k can come closer to 1 by periodicity.)
+    #[test]
+    fn test_optimal_iterations_maximise_success() {
+        for n in 1..=12 {
+            let theta = (1.0 / ((1_usize << n) as f64).sqrt()).asin();
+            let success = |k: usize| ((2 * k + 1) as f64 * theta).sin().powi(2);
+            let best = optimal_iterations(n);
+            for k in 0..=best + 1 {
+                assert!(
+                    success(best) >= success(k) - 1e-12,
+                    "n={n}: k={k} beats k={best}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -328,7 +359,7 @@ mod tests {
         let qc = qaoa_maxcut(&edges, 2, 1);
         let mut map = HashMap::new();
         map.insert("gamma_0", 0.5_f64);
-        map.insert("beta_0",  0.3_f64);
+        map.insert("beta_0", 0.3_f64);
         let bound = qc.bind(&map).unwrap();
         assert!(bound.parameters().is_empty());
     }

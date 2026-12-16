@@ -64,7 +64,9 @@ impl LocalSimulatorProvider {
 }
 
 impl Default for LocalSimulatorProvider {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl QuantumProvider for LocalSimulatorProvider {
@@ -73,10 +75,13 @@ impl QuantumProvider for LocalSimulatorProvider {
         let id = self.fresh_id();
         let result = self.sim.run(circuit, shots);
         let mut jobs = self.jobs.lock().unwrap();
-        jobs.insert(id.clone(), StoredJob {
-            status: JobStatus::Completed,
-            result: Some(result),
-        });
+        jobs.insert(
+            id.clone(),
+            StoredJob {
+                status: JobStatus::Completed,
+                result: Some(result),
+            },
+        );
         Ok(JobId(id))
     }
 
@@ -116,7 +121,7 @@ mod tests {
         let c = qc.add_classical_register("c", 2);
         qc.h(q);
         qc.cx(q, q + 1);
-        qc.measure(q,     c);
+        qc.measure(q, c);
         qc.measure(q + 1, c + 1);
         qc
     }
@@ -171,7 +176,9 @@ mod tests {
         let iters = optimal_iterations(n);
         let mut qc = rusq_algorithms::grover(n, target, iters);
         let c = qc.add_classical_register("c", n);
-        for i in 0..n { qc.measure(i, c + i); }
+        for i in 0..n {
+            qc.measure(i, c + i);
+        }
         let result = provider.run(&qc, 2048).unwrap();
         let (outcome, _) = result.most_probable().unwrap();
         // target=5 = 0b101 → little-endian bit-string "101"

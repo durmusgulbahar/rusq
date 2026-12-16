@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project aims to follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- `QuantumCircuit::validate()` and `Gate::qubits()`; `RusqError::DuplicateQubit`.
+  Simulators, QASM export, the router and the IBM provider reject invalid circuits
+  with a clear message.
+- Statevector fast path: circuits with only terminal measurements (no noise, reset
+  or `if`) are simulated once and sampled — ~500× faster at 12 qubits.
+- Physics test suite cross-checking the statevector simulator against the exact
+  density-matrix simulator; routing and algorithm test suites.
+- `QuantumCircuit::measure_all()` — measures every qubit into a new `meas` register.
+- OpenQASM backend test suite.
+- `quickstart` example (`cargo run --example quickstart`).
+- Dual MIT / Apache-2.0 license, README, CONTRIBUTING guide, roadmap, CI workflow.
+
+### Fixed
+- Statevector `reset` was a coherent (non-physical) operation; it is now measure-and-flip.
+- Statevector amplitude-damping jump added to the |0⟩ amplitude instead of replacing it.
+- Density-matrix `reset` added coherences (trace could become 2).
+- Density-matrix measurement always chose the more likely outcome; measurements and
+  `if` blocks are now exact (one branch per classical outcome).
+- Statevector `RZ` now uses the standard definition (was `P(θ)`, a global-phase difference).
+- Router applied user `SWAP`s twice, did not route `CP` or gates inside `if`, and
+  panicked when the coupling map had more qubits than the circuit.
+- `qft` / `inverse_qft` used big-endian order, unlike the rest of Rusq.
+- `optimal_iterations` returned 2 for 2 qubits (success 25%); now uses the exact formula.
+- `grover_oracle` accepted targets that do not fit in the register.
+- Optimizer did not run `if` bodies to convergence.
+- ASCII drawer: full barriers were invisible, measurements shared columns, `if` could be
+  drawn before its measurement, gates were drawn across another gate's vertical line.
+- IBM results had reversed bit order and kept only one (random) classical register.
+- OpenQASM export now declares free parameters as `input float[64] name;`
+  (previously produced undeclared identifiers, i.e. invalid OpenQASM 3).
+- OpenQASM export returns an error for qubit/bit indices outside every register
+  (previously emitted `unknown_q[i]`).
+- Grover demo now measures its qubits (previously printed empty bit strings).
+
+### Changed
+- **Breaking:** `IbmQuantumProvider::new(api_key, instance_crn, backend)` now targets the
+  IBM Quantum Platform on IBM Cloud (`quantum.cloud.ibm.com`, IAM token, `Service-CRN`);
+  the Classic API it used was shut down by IBM on 2025-07-01. `with_instance` was removed.
+- **Breaking:** `BasicSwapRouter` outputs a physical circuit: one register `q` sized to the coupling map.
+- `hex_counts_to_result` uses Rusq bit order (`bit[0]` first); new helper `hex_to_bits`.
+- All crates use edition 2024 and shared `[workspace.package]` metadata.
+- Shared dependency versions via `[workspace.dependencies]`; `rusq_core` moved to `thiserror` 2.
+- Codebase formatted with `rustfmt` and free of `clippy` warnings.

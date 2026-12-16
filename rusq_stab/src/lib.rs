@@ -1,0 +1,32 @@
+//! Stabilizer and QEC layer of Rusq.
+//!
+//! - `circuit`, `text`: circuits in the Stim format (`.stim`), read and written
+//!   exactly, so every circuit can be cross-checked against Stim.
+//! - `frame`: Pauli frame simulator sampling detection events.
+//! - `dem`: detector error models, equal to Stim's.
+//! - `tableau`: stabilizer tableau simulator, reference samples, measurement sampling.
+//!
+//! See `docs/research/2026-12-16-stim-qiskit-rusq.md`.
+//!
+//! ```
+//! use rusq_stab::Circuit;
+//!
+//! let c = Circuit::from_stim_str("H 0\nCNOT 0 1\nM 0 1\nDETECTOR rec[-1] rec[-2]").unwrap();
+//! assert_eq!(c.stats().num_measurements, 2);
+//! assert_eq!(c.to_stim_string(), "H 0\nCX 0 1\nM 0 1\nDETECTOR rec[-1] rec[-2]");
+//! ```
+
+pub mod circuit;
+pub mod dem;
+pub mod frame;
+pub mod gates;
+pub mod rng;
+pub mod tableau;
+pub mod text;
+
+pub use circuit::{Circuit, Instruction, Issue, Item, Stats, Target};
+pub use dem::{Dem, DemInstruction, DemOptions, detector_error_model};
+pub use frame::{DetectorSamples, FrameSim, sample_detectors};
+pub use gates::Gate;
+pub use tableau::{MeasurementSamples, TableauSim, reference_sample, sample_measurements};
+pub use text::ParseError;

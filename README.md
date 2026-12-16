@@ -1,0 +1,111 @@
+# Rusq
+
+**A fast, type-safe quantum computing SDK written in pure Rust, built for quantum error correction research.**
+
+[![CI](https://github.com/durmusgulbahar/rusq/actions/workflows/ci.yml/badge.svg)](https://github.com/durmusgulbahar/rusq/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+
+> ⚠️ Rusq is **pre-1.0** and under active development. APIs will change.
+
+Rusq lets you build quantum circuits, simulate them (with noise), compile them
+to OpenQASM 3, transpile them for real hardware, and run them on IBM Quantum.
+It is designed around one goal: making large **QEC simulations** (repetition
+codes, surface codes, threshold studies) fast and reproducible.
+
+## Quick start
+
+```rust
+use rusq_core::QuantumCircuit;
+use rusq_qasm::{OpenQasm3Generator, QuantumBackend};
+use rusq_sim::StatevectorSimulator;
+
+let mut qc = QuantumCircuit::new();
+let q = qc.add_register("q", 2);
+let c = qc.add_classical_register("c", 2);
+qc.h(q);
+qc.cx(q, q + 1);
+qc.measure(q, c);
+qc.measure(q + 1, c + 1);
+
+println!("{}", qc.draw());
+let result = StatevectorSimulator.run(&qc, 1000);   // ≈ {"00": 500, "11": 500}
+let qasm = OpenQasm3Generator.generate(&qc).unwrap();
+```
+
+```text
+q[0]: ─H──●──M──
+q[1]: ────⊕──M──
+c[0]: ═══════╡══
+c[1]: ═══════╡══
+```
+
+Run it yourself:
+
+```sh
+git clone https://github.com/durmusgulbahar/rusq
+cd rusq
+cargo run --example quickstart
+```
+
+## Features
+
+| Area | What you get |
+|---|---|
+| **Circuits** | H, X, Y, Z, S, S†, T, T†, RX/RY/RZ, CX, CZ, CP, SWAP, CCX · named quantum & classical registers · `compose` · symbolic `Parameter`s with `bind` · mid-circuit measurement, reset, nested `if` (feed-forward) |
+| **Simulation** | Statevector simulator (bitwise kernels, shots parallelised with Rayon) · density-matrix simulator (exact Kraus channels, purity, fidelity, ⟨Z⟩) |
+| **Noise** | Depolarizing, bit flip, phase flip, amplitude damping (T1), phase damping (T2) |
+| **Compilation** | Peephole optimizer · `PassManager` · coupling maps (linear, ring, grid, full) · layout & SWAP routing · OpenQASM 3.0 export |
+| **Algorithms** | QFT / inverse QFT · Grover · QAOA MaxCut (parameterised) |
+| **Execution** | `QuantumProvider` trait · local simulator provider · IBM Quantum Platform (Sampler V2 REST API; needs ISA circuits, not yet verified live) |
+| **Visualisation** | ASCII circuit drawer |
+
+## Workspace layout
+
+| Crate | Purpose |
+|---|---|
+| [`rusq_core`](rusq_core) | Intermediate representation: `Gate`, `QuantumCircuit`, parameters, optimizer, drawer |
+| [`rusq_sim`](rusq_sim) | Statevector and density-matrix simulators |
+| [`rusq_qasm`](rusq_qasm) | OpenQASM 3.0 code generation |
+| [`rusq_transpile`](rusq_transpile) | Layout, routing and optimisation passes |
+| [`rusq_algorithms`](rusq_algorithms) | Ready-made algorithm circuits |
+| [`rusq_providers`](rusq_providers) | Local and cloud (IBM Quantum) execution backends |
+| [`rusq_cli`](rusq_cli) | Demos and examples (not published) |
+
+The design follows a compiler "hourglass": a user-facing builder API on top,
+a backend-agnostic IR in the middle, and pluggable backends (simulators,
+QASM, hardware providers) at the bottom.
+
+## Development
+
+```sh
+cargo test --workspace                          # run all tests
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+cargo run -p rusq_cli                           # run the demo binary
+```
+
+## Roadmap
+
+Surface-code generators, MWPM decoding, a stabilizer simulator, Python
+bindings and more — see [ROADMAP.md](ROADMAP.md).
+
+## Reference SDKs
+
+Rusq is checked against [Qiskit](https://github.com/Qiskit/qiskit), [Riverlane Deltakit](https://riverlane.com/deltakit), [Google Stim](https://github.com/quantumlib/stim) and [Quantinuum PECOS](https://github.com/PECOS-packages/PECOS) — see [docs/references.md](docs/references.md).
+
+## Contributing
+
+Contributions are very welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
+dual licensed as above, without any additional terms or conditions.

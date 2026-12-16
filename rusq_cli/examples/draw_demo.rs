@@ -7,7 +7,7 @@ fn main() {
     let c = qc.add_classical_register("c", 2);
     qc.h(q);
     qc.cx(q, q + 1);
-    qc.measure(q,     c);
+    qc.measure(q, c);
     qc.measure(q + 1, c + 1);
     println!("── Bell state ──────────────────────────");
     println!("{}", qc.draw());
@@ -19,7 +19,8 @@ fn main() {
     println!("\n── Toffoli gate ────────────────────────");
     let mut toff = QuantumCircuit::new();
     toff.add_register("q", 3);
-    toff.x(0); toff.x(1);
+    toff.x(0);
+    toff.x(1);
     toff.ccx(0, 1, 2);
     println!("{}", toff.draw());
 

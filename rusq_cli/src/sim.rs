@@ -19,7 +19,12 @@ pub fn sim() {
         if amplitude.norm() > 1e-6 {
             let binary = format!("{:0>width$b}", idx, width = qc_sv.num_qubits());
             let prob = amplitude.norm_sqr();
-            println!("|{}> : {:.4}  (Prob: {:.1}%)", binary, amplitude, prob * 100.0);
+            println!(
+                "|{}> : {:.4}  (Prob: {:.1}%)",
+                binary,
+                amplitude,
+                prob * 100.0
+            );
         }
     }
 
@@ -29,7 +34,7 @@ pub fn sim() {
     let c = qc_shots.add_classical_register("c", 2);
     qc_shots.h(q);
     qc_shots.cx(q, q + 1);
-    qc_shots.measure(q,     c);
+    qc_shots.measure(q, c);
     qc_shots.measure(q + 1, c + 1);
 
     let shots = 1000;

@@ -63,7 +63,10 @@ pub enum JobStatus {
 
 impl JobStatus {
     pub fn is_terminal(&self) -> bool {
-        matches!(self, JobStatus::Completed | JobStatus::Failed(_) | JobStatus::Cancelled)
+        matches!(
+            self,
+            JobStatus::Completed | JobStatus::Failed(_) | JobStatus::Cancelled
+        )
     }
 }
 
@@ -105,7 +108,11 @@ pub trait QuantumProvider {
     /// Submit a circuit, wait for completion, and return counts.
     ///
     /// This is the primary convenience method for one-shot execution.
-    fn run(&self, circuit: &QuantumCircuit, shots: usize) -> Result<SimulationResult, ProviderError> {
+    fn run(
+        &self,
+        circuit: &QuantumCircuit,
+        shots: usize,
+    ) -> Result<SimulationResult, ProviderError> {
         let id = self.submit(circuit, shots)?;
         self.result(&id)
     }
@@ -113,24 +120,46 @@ pub trait QuantumProvider {
 
 // ─── Shared Utility ───────────────────────────────────────────────────────
 
-/// Parse a map of hex-encoded bitstring counts into the `SimulationResult` format.
+/// Convert a hex-encoded measurement (IBM format) to a Rusq bit string.
 ///
-/// IBM Quantum returns counts as `{"0x0": 512, "0x3": 512}` for a 2-qubit circuit.
-/// This function converts those hex keys to zero-padded binary strings.
+/// In the hex value, classical bit `i` is bit `i` of the integer (bit 0 = LSB).
+/// Rusq bit strings put `bit[0]` first, so the binary digits are reversed.
+///
+/// Returns `None` if `hex` is not valid hexadecimal or wider than 128 bits.
+pub fn hex_to_bits(hex: &str, num_bits: usize) -> Option<String> {
+    let value = u128::from_str_radix(hex.trim_start_matches("0x"), 16).ok()?;
+    Some(
+        (0..num_bits)
+            .map(|i| {
+                if i < 128 && (value >> i) & 1 == 1 {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Parse a map of hex-encoded counts (e.g. `{"0x0": 512, "0x3": 512}`) into a
+/// `SimulationResult` using Rusq's bit order (see [`hex_to_bits`]).
+/// Keys that are not valid hex are skipped.
 pub fn hex_counts_to_result(
     hex_counts: &HashMap<String, usize>,
     shots: usize,
     num_bits: usize,
 ) -> SimulationResult {
-    let counts: HashMap<String, usize> = hex_counts
-        .iter()
-        .map(|(hex, &count)| {
-            let val = usize::from_str_radix(hex.trim_start_matches("0x"), 16).unwrap_or(0);
-            let bits = format!("{:0>width$b}", val, width = num_bits);
-            (bits, count)
-        })
-        .collect();
-    SimulationResult { counts, shots, num_bits }
+    let mut counts = HashMap::new();
+    for (hex, &count) in hex_counts {
+        if let Some(bits) = hex_to_bits(hex, num_bits) {
+            *counts.entry(bits).or_insert(0) += count;
+        }
+    }
+    SimulationResult {
+        counts,
+        shots,
+        num_bits,
+    }
 }
 
 // ─── Unit Tests ───────────────────────────────────────────────────────────
@@ -138,6 +167,25 @@ pub fn hex_counts_to_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bit 0 of the hex value is classical bit 0, which Rusq prints first.
+    #[test]
+    fn test_hex_bit_order_matches_local_simulator() {
+        assert_eq!(hex_to_bits("0x1", 2).as_deref(), Some("10"));
+        assert_eq!(hex_to_bits("0x2", 2).as_deref(), Some("01"));
+        assert_eq!(hex_to_bits("0x6", 4).as_deref(), Some("0110"));
+        assert_eq!(hex_to_bits("0xzz", 2), None);
+
+        // Same circuit on the local simulator: X on qubit 0, measure both
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 2);
+        qc.add_classical_register("c", 2);
+        qc.x(0);
+        qc.measure(0, 0);
+        qc.measure(1, 1);
+        let local = LocalSimulatorProvider::new().run(&qc, 10).unwrap();
+        assert_eq!(local.probability("10"), 1.0);
+    }
 
     #[test]
     fn test_hex_counts_conversion() {

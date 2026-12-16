@@ -1,7 +1,13 @@
 [package]
 name = "rusq_qasm"
-version = "0.1.0"
-edition = "2024"
+description = "OpenQASM 3.0 code generation for Rusq circuits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-rusq_core = { path = "../rusq_core" }
+rusq_core = { workspace = true }

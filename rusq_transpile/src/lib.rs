@@ -1,4 +1,4 @@
-use rusq_core::{Gate, QuantumCircuit, VirtualQubit, VirtualBit};
+use rusq_core::{Gate, QuantumCircuit, Register, VirtualBit, VirtualQubit};
 use std::collections::{HashSet, VecDeque};
 
 // ─── CouplingMap ──────────────────────────────────────────────────────────
@@ -20,8 +20,13 @@ impl CouplingMap {
     }
 
     pub fn add_edge(&mut self, a: usize, b: usize) {
-        assert!(a < self.num_qubits && b < self.num_qubits,
-            "add_edge: qubit index out of bounds ({} or {} >= {})", a, b, self.num_qubits);
+        assert!(
+            a < self.num_qubits && b < self.num_qubits,
+            "add_edge: qubit index out of bounds ({} or {} >= {})",
+            a,
+            b,
+            self.num_qubits
+        );
         self.adjacency[a].insert(b);
         self.adjacency[b].insert(a);
     }
@@ -41,11 +46,13 @@ impl CouplingMap {
     /// BFS shortest path from `from` to `to`.
     /// Returns `None` if the graph is disconnected between the two qubits.
     pub fn shortest_path(&self, from: usize, to: usize) -> Option<Vec<usize>> {
-        if from == to { return Some(vec![from]); }
+        if from == to {
+            return Some(vec![from]);
+        }
 
         let mut visited = vec![false; self.num_qubits];
-        let mut prev    = vec![None::<usize>; self.num_qubits];
-        let mut queue   = VecDeque::new();
+        let mut prev = vec![None::<usize>; self.num_qubits];
+        let mut queue = VecDeque::new();
 
         visited[from] = true;
         queue.push_back(from);
@@ -55,17 +62,24 @@ impl CouplingMap {
                 if !visited[nxt] {
                     visited[nxt] = true;
                     prev[nxt] = Some(cur);
-                    if nxt == to { break 'bfs; }
+                    if nxt == to {
+                        break 'bfs;
+                    }
                     queue.push_back(nxt);
                 }
             }
         }
 
-        if !visited[to] { return None; }
+        if !visited[to] {
+            return None;
+        }
 
         let mut path = vec![to];
         let mut cur = to;
-        while let Some(p) = prev[cur] { path.push(p); cur = p; }
+        while let Some(p) = prev[cur] {
+            path.push(p);
+            cur = p;
+        }
         path.reverse();
         Some(path)
     }
@@ -75,14 +89,18 @@ impl CouplingMap {
     /// Linear chain: 0 — 1 — 2 — … — (n−1)
     pub fn linear(n: usize) -> Self {
         let mut cm = Self::new(n);
-        for i in 0..n.saturating_sub(1) { cm.add_edge(i, i + 1); }
+        for i in 0..n.saturating_sub(1) {
+            cm.add_edge(i, i + 1);
+        }
         cm
     }
 
     /// Ring: 0 — 1 — … — (n−1) — 0
     pub fn ring(n: usize) -> Self {
         let mut cm = Self::linear(n);
-        if n > 2 { cm.add_edge(n - 1, 0); }
+        if n > 2 {
+            cm.add_edge(n - 1, 0);
+        }
         cm
     }
 
@@ -92,8 +110,12 @@ impl CouplingMap {
         for r in 0..rows {
             for c in 0..cols {
                 let i = r * cols + c;
-                if c + 1 < cols  { cm.add_edge(i, i + 1); }
-                if r + 1 < rows  { cm.add_edge(i, i + cols); }
+                if c + 1 < cols {
+                    cm.add_edge(i, i + 1);
+                }
+                if r + 1 < rows {
+                    cm.add_edge(i, i + cols);
+                }
             }
         }
         cm
@@ -102,7 +124,11 @@ impl CouplingMap {
     /// Fully connected: every pair of qubits is adjacent (all-to-all).
     pub fn fully_connected(n: usize) -> Self {
         let mut cm = Self::new(n);
-        for i in 0..n { for j in (i + 1)..n { cm.add_edge(i, j); } }
+        for i in 0..n {
+            for j in (i + 1)..n {
+                cm.add_edge(i, j);
+            }
+        }
         cm
     }
 }
@@ -124,7 +150,9 @@ pub struct PassManager {
 }
 
 impl PassManager {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn add_pass(&mut self, pass: impl TranspilerPass + 'static) {
         self.passes.push(Box::new(pass));
@@ -145,13 +173,16 @@ pub struct TrivialLayout {
 }
 
 impl TranspilerPass for TrivialLayout {
-    fn name(&self) -> &str { "TrivialLayout" }
+    fn name(&self) -> &str {
+        "TrivialLayout"
+    }
 
     fn run(&self, circuit: QuantumCircuit) -> QuantumCircuit {
         assert!(
             circuit.num_qubits <= self.coupling_map.num_qubits,
             "TrivialLayout: circuit needs {} qubits, coupling map only has {}",
-            circuit.num_qubits, self.coupling_map.num_qubits,
+            circuit.num_qubits,
+            self.coupling_map.num_qubits,
         );
         // Identity mapping — no transformation needed
         circuit
@@ -163,109 +194,151 @@ impl TranspilerPass for TrivialLayout {
 /// Inserts `SWAP` gates so every 2-qubit gate runs on adjacent physical qubits.
 ///
 /// Algorithm:
-/// - Maintains a live layout `v_to_p` (virtual → physical) updated as SWAPs are inserted.
-/// - For each 2-qubit gate: if the two physical qubits are not adjacent, walks the
-///   BFS shortest path and inserts SWAPs one hop at a time until they are adjacent.
-/// - All single-qubit gates are remapped from virtual to current physical indices.
+/// - Keeps a live layout (virtual → physical) that changes as routing SWAPs are inserted.
+/// - For each 2-qubit gate whose qubits are not adjacent, moves the first qubit
+///   along the shortest path, one SWAP per hop, until it sits next to the second.
+/// - Inside an `if` body the routing SWAPs are undone at the end of the body, so the
+///   layout after the `if` is the same whether or not the body ran.
 ///
-/// Limitation: `CCX` (Toffoli) gates are emitted with remapped indices but not routed —
-/// decompose CCX before routing if the hardware lacks a native 3-qubit interaction.
+/// The output is a physical circuit: one register `q` with one qubit per
+/// coupling-map node, and measurements remapped to wherever each qubit ended up.
+///
+/// Limitation: `CCX` (Toffoli) is remapped but not routed — decompose it first
+/// if the hardware lacks a native 3-qubit interaction.
 pub struct BasicSwapRouter {
     pub coupling_map: CouplingMap,
 }
 
 impl TranspilerPass for BasicSwapRouter {
-    fn name(&self) -> &str { "BasicSwapRouter" }
+    fn name(&self) -> &str {
+        "BasicSwapRouter"
+    }
 
     fn run(&self, circuit: QuantumCircuit) -> QuantumCircuit {
-        let n = circuit.num_qubits;
-        // v_to_p[virtual] = physical,  p_to_v[physical] = virtual
-        let mut v_to_p: Vec<usize> = (0..n).collect();
-        let mut p_to_v: Vec<usize> = (0..n).collect();
-        let mut routed: Vec<Gate>  = Vec::new();
+        if let Err(e) = circuit.validate() {
+            panic!("BasicSwapRouter: invalid circuit: {e}");
+        }
+        let n = self.coupling_map.num_qubits;
+        assert!(
+            circuit.num_qubits <= n,
+            "BasicSwapRouter: circuit needs {} qubits, coupling map only has {}",
+            circuit.num_qubits,
+            n
+        );
 
+        let mut layout = Layout {
+            v_to_p: (0..n).collect(),
+            p_to_v: (0..n).collect(),
+        };
+        let mut routed = Vec::new();
         for gate in &circuit.instructions {
-            self.route_gate(gate, &mut v_to_p, &mut p_to_v, &mut routed);
+            self.route_gate(gate, &mut layout, &mut routed);
         }
 
         let mut result = circuit;
         result.instructions = routed;
+        result.num_qubits = n;
+        result.registers = vec![Register {
+            name: "q".into(),
+            size: n,
+            offset: 0,
+        }];
         result
     }
 }
 
+/// Where each virtual qubit currently lives on the hardware, and vice versa.
+struct Layout {
+    v_to_p: Vec<usize>,
+    p_to_v: Vec<usize>,
+}
+
+impl Layout {
+    /// Record that the states on physical qubits `a` and `b` were swapped.
+    fn swap_physical(&mut self, a: usize, b: usize) {
+        let (va, vb) = (self.p_to_v[a], self.p_to_v[b]);
+        self.p_to_v.swap(a, b);
+        self.v_to_p[va] = b;
+        self.v_to_p[vb] = a;
+    }
+}
+
 impl BasicSwapRouter {
+    /// Append the routed form of `gate` to `out`.
+    /// Returns the routing SWAPs it inserted (physical pairs), in order.
     fn route_gate(
         &self,
         gate: &Gate,
-        v_to_p: &mut Vec<usize>,
-        p_to_v: &mut Vec<usize>,
+        layout: &mut Layout,
         out: &mut Vec<Gate>,
-    ) {
+    ) -> Vec<(usize, usize)> {
+        let pq = |layout: &Layout, v: &VirtualQubit| VirtualQubit(layout.v_to_p[v.0]);
         match gate {
-            Gate::CX(vc, vt) => {
-                let (pc, pt) = self.ensure_adjacent(vc.0, vt.0, v_to_p, p_to_v, out);
-                out.push(Gate::CX(VirtualQubit(pc), VirtualQubit(pt)));
+            Gate::CX(a, b) | Gate::CZ(a, b) | Gate::SWAP(a, b) | Gate::CP(a, b, _) => {
+                let swaps = self.make_adjacent(a.0, b.0, layout, out);
+                let (pa, pb) = (pq(layout, a), pq(layout, b));
+                out.push(match gate {
+                    Gate::CX(..) => Gate::CX(pa, pb),
+                    Gate::CZ(..) => Gate::CZ(pa, pb),
+                    Gate::SWAP(..) => Gate::SWAP(pa, pb),
+                    Gate::CP(_, _, e) => Gate::CP(pa, pb, e.clone()),
+                    _ => unreachable!(),
+                });
+                swaps
             }
-            Gate::CZ(vc, vt) => {
-                let (pc, pt) = self.ensure_adjacent(vc.0, vt.0, v_to_p, p_to_v, out);
-                out.push(Gate::CZ(VirtualQubit(pc), VirtualQubit(pt)));
+            Gate::If {
+                condition,
+                then_branch,
+            } => {
+                let mut body = Vec::new();
+                let mut inserted = Vec::new();
+                for g in then_branch {
+                    inserted.extend(self.route_gate(g, layout, &mut body));
+                }
+                // Undo the body's routing SWAPs so both branches end in the same layout
+                for &(a, b) in inserted.iter().rev() {
+                    body.push(Gate::SWAP(VirtualQubit(a), VirtualQubit(b)));
+                    layout.swap_physical(a, b);
+                }
+                out.push(Gate::If {
+                    condition: *condition,
+                    then_branch: body,
+                });
+                Vec::new()
             }
-            Gate::SWAP(va, vb) => {
-                let (pa, pb) = self.ensure_adjacent(va.0, vb.0, v_to_p, p_to_v, out);
-                out.push(Gate::SWAP(VirtualQubit(pa), VirtualQubit(pb)));
-                // A logical SWAP also updates the layout
-                let vva = p_to_v[pa];
-                let vvb = p_to_v[pb];
-                p_to_v.swap(pa, pb);
-                v_to_p[vva] = pb;
-                v_to_p[vvb] = pa;
+            other => {
+                out.push(remap_gate(other, &layout.v_to_p));
+                Vec::new()
             }
-            // CCX: remap only (no routing — decompose before routing if needed)
-            Gate::CCX(vc1, vc2, vt) => {
-                let pc1 = v_to_p[vc1.0];
-                let pc2 = v_to_p[vc2.0];
-                let pt  = v_to_p[vt.0];
-                out.push(Gate::CCX(VirtualQubit(pc1), VirtualQubit(pc2), VirtualQubit(pt)));
-            }
-            other => out.push(remap_gate(other, v_to_p)),
         }
     }
 
-    /// Guarantee `va` and `vb` are adjacent in the coupling map, inserting SWAPs
-    /// along the BFS path if needed. Returns updated physical indices `(pa, pb)`.
-    fn ensure_adjacent(
+    /// Move virtual qubit `va` next to `vb`, emitting SWAPs. Returns the SWAPs made.
+    fn make_adjacent(
         &self,
         va: usize,
         vb: usize,
-        v_to_p: &mut Vec<usize>,
-        p_to_v: &mut Vec<usize>,
+        layout: &mut Layout,
         out: &mut Vec<Gate>,
-    ) -> (usize, usize) {
-        let pt = v_to_p[vb]; // target physical — kept fixed
-
-        if self.coupling_map.is_connected(v_to_p[va], pt) {
-            return (v_to_p[va], pt);
+    ) -> Vec<(usize, usize)> {
+        let (pa, pb) = (layout.v_to_p[va], layout.v_to_p[vb]);
+        if self.coupling_map.is_connected(pa, pb) {
+            return Vec::new();
         }
-
-        let path = self.coupling_map
-            .shortest_path(v_to_p[va], pt)
+        let path = self
+            .coupling_map
+            .shortest_path(pa, pb)
             .expect("BasicSwapRouter: no path between qubits — coupling map must be connected");
 
-        // Move `va` one hop at a time towards `vb` until they are adjacent
-        for i in 0..path.len() - 2 {
-            let cur = path[i];
-            let nxt = path[i + 1];
+        // path = [pa, …, pb]; walk pa forward until it is one hop from pb
+        let mut swaps = Vec::new();
+        for hop in path.windows(2).take(path.len() - 2) {
+            let (cur, nxt) = (hop[0], hop[1]);
             out.push(Gate::SWAP(VirtualQubit(cur), VirtualQubit(nxt)));
-            // Update layout after SWAP
-            let v_cur = p_to_v[cur];
-            let v_nxt = p_to_v[nxt];
-            p_to_v.swap(cur, nxt);
-            v_to_p[v_cur] = nxt;
-            v_to_p[v_nxt] = cur;
+            layout.swap_physical(cur, nxt);
+            swaps.push((cur, nxt));
         }
-
-        (v_to_p[va], v_to_p[vb])
+        swaps
     }
 }
 
@@ -275,7 +348,9 @@ impl BasicSwapRouter {
 pub struct OptimizationPass;
 
 impl TranspilerPass for OptimizationPass {
-    fn name(&self) -> &str { "OptimizationPass" }
+    fn name(&self) -> &str {
+        "OptimizationPass"
+    }
 
     fn run(&self, mut circuit: QuantumCircuit) -> QuantumCircuit {
         rusq_core::optimization::CircuitOptimizer::optimize(&mut circuit);
@@ -288,35 +363,38 @@ impl TranspilerPass for OptimizationPass {
 /// Returns a copy of `gate` with every qubit index translated through `v_to_p`.
 /// Classical bit indices are unchanged.
 fn remap_gate(gate: &Gate, v_to_p: &[usize]) -> Gate {
-    let p  = |q: &VirtualQubit| VirtualQubit(v_to_p[q.0]);
-    let id = |b: &VirtualBit|   *b;
+    let p = |q: &VirtualQubit| VirtualQubit(v_to_p[q.0]);
+    let id = |b: &VirtualBit| *b;
 
     match gate {
-        Gate::H(q)   => Gate::H(p(q)),
-        Gate::X(q)   => Gate::X(p(q)),
-        Gate::Y(q)   => Gate::Y(p(q)),
-        Gate::Z(q)   => Gate::Z(p(q)),
-        Gate::S(q)   => Gate::S(p(q)),
+        Gate::H(q) => Gate::H(p(q)),
+        Gate::X(q) => Gate::X(p(q)),
+        Gate::Y(q) => Gate::Y(p(q)),
+        Gate::Z(q) => Gate::Z(p(q)),
+        Gate::S(q) => Gate::S(p(q)),
         Gate::Sdg(q) => Gate::Sdg(p(q)),
-        Gate::T(q)   => Gate::T(p(q)),
+        Gate::T(q) => Gate::T(p(q)),
         Gate::Tdg(q) => Gate::Tdg(p(q)),
         Gate::RX(q, e) => Gate::RX(p(q), e.clone()),
         Gate::RY(q, e) => Gate::RY(p(q), e.clone()),
         Gate::RZ(q, e) => Gate::RZ(p(q), e.clone()),
-        Gate::Measure(q, b)  => Gate::Measure(p(q), id(b)),
-        Gate::Reset(q)       => Gate::Reset(p(q)),
-        Gate::Barrier(qs)    => Gate::Barrier(qs.iter().map(p).collect()),
+        Gate::Measure(q, b) => Gate::Measure(p(q), id(b)),
+        Gate::Reset(q) => Gate::Reset(p(q)),
+        Gate::Barrier(qs) => Gate::Barrier(qs.iter().map(p).collect()),
         Gate::DepolarizingNoise(q, pr) => Gate::DepolarizingNoise(p(q), *pr),
-        Gate::AmplitudeDamping(q, pr)  => Gate::AmplitudeDamping(p(q), *pr),
-        Gate::PhaseDamping(q, pr)      => Gate::PhaseDamping(p(q), *pr),
-        Gate::BitFlip(q, pr)           => Gate::BitFlip(p(q), *pr),
-        Gate::PhaseFlip(q, pr)         => Gate::PhaseFlip(p(q), *pr),
-        Gate::CX(c, t)       => Gate::CX(p(c), p(t)),
-        Gate::CZ(c, t)       => Gate::CZ(p(c), p(t)),
-        Gate::CP(c, t, e)    => Gate::CP(p(c), p(t), e.clone()),
-        Gate::SWAP(a, b)     => Gate::SWAP(p(a), p(b)),
+        Gate::AmplitudeDamping(q, pr) => Gate::AmplitudeDamping(p(q), *pr),
+        Gate::PhaseDamping(q, pr) => Gate::PhaseDamping(p(q), *pr),
+        Gate::BitFlip(q, pr) => Gate::BitFlip(p(q), *pr),
+        Gate::PhaseFlip(q, pr) => Gate::PhaseFlip(p(q), *pr),
+        Gate::CX(c, t) => Gate::CX(p(c), p(t)),
+        Gate::CZ(c, t) => Gate::CZ(p(c), p(t)),
+        Gate::CP(c, t, e) => Gate::CP(p(c), p(t), e.clone()),
+        Gate::SWAP(a, b) => Gate::SWAP(p(a), p(b)),
         Gate::CCX(c1, c2, t) => Gate::CCX(p(c1), p(c2), p(t)),
-        Gate::If { condition, then_branch } => Gate::If {
+        Gate::If {
+            condition,
+            then_branch,
+        } => Gate::If {
             condition: *condition,
             then_branch: then_branch.iter().map(|g| remap_gate(g, v_to_p)).collect(),
         },
@@ -365,7 +443,9 @@ mod tests {
         let cm = CouplingMap::fully_connected(4);
         for i in 0..4 {
             for j in 0..4 {
-                if i != j { assert!(cm.is_connected(i, j)); }
+                if i != j {
+                    assert!(cm.is_connected(i, j));
+                }
             }
         }
     }
@@ -407,7 +487,8 @@ mod tests {
 
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 3);
-        qc.h(0); qc.cx(0, 1);
+        qc.h(0);
+        qc.cx(0, 1);
 
         let out = pass.run(qc.clone());
         assert_eq!(out.instructions.len(), qc.instructions.len());
@@ -454,7 +535,9 @@ mod tests {
         let out = router.run(qc);
         // Expect 2 SWAPs + 1 CX = 3 gates
         assert_eq!(out.instructions.len(), 3);
-        let swap_count = out.instructions.iter()
+        let swap_count = out
+            .instructions
+            .iter()
             .filter(|g| matches!(g, Gate::SWAP(_, _)))
             .count();
         assert_eq!(swap_count, 2);
@@ -470,7 +553,7 @@ mod tests {
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 3);
         qc.cx(0, 2); // non-adjacent on 0—1—2 → inserts SWAP(0,1), then CX(1,2)
-        qc.h(0);     // virtual qubit 0 is now at physical 1
+        qc.h(0); // virtual qubit 0 is now at physical 1
 
         let out = router.run(qc);
         // SWAP(0,1) + CX(1,2) + H(1)  [virtual 0 moved to physical 1]
@@ -485,7 +568,8 @@ mod tests {
         let pass = OptimizationPass;
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 1);
-        qc.h(0); qc.h(0); // H·H = I
+        qc.h(0);
+        qc.h(0); // H·H = I
 
         let out = pass.run(qc);
         assert!(out.instructions.is_empty());
@@ -496,12 +580,15 @@ mod tests {
     #[test]
     fn test_pass_manager_chains_passes() {
         let mut pm = PassManager::new();
-        pm.add_pass(TrivialLayout { coupling_map: CouplingMap::fully_connected(4) });
+        pm.add_pass(TrivialLayout {
+            coupling_map: CouplingMap::fully_connected(4),
+        });
         pm.add_pass(OptimizationPass);
 
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 2);
-        qc.x(0); qc.x(0); // X·X cancels
+        qc.x(0);
+        qc.x(0); // X·X cancels
 
         let out = pm.run(qc);
         assert!(out.instructions.is_empty());
@@ -511,8 +598,12 @@ mod tests {
     fn test_full_transpile_pipeline() {
         // Bell circuit on a 0—1—2 linear map — qubits 0 and 1 already adjacent
         let mut pm = PassManager::new();
-        pm.add_pass(TrivialLayout { coupling_map: CouplingMap::linear(3) });
-        pm.add_pass(BasicSwapRouter { coupling_map: CouplingMap::linear(3) });
+        pm.add_pass(TrivialLayout {
+            coupling_map: CouplingMap::linear(3),
+        });
+        pm.add_pass(BasicSwapRouter {
+            coupling_map: CouplingMap::linear(3),
+        });
         pm.add_pass(OptimizationPass);
 
         let mut qc = QuantumCircuit::new();

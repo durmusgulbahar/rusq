@@ -1,0 +1,414 @@
+{
+ "CX": {
+  "num_qubits": 2,
+  "images": [
+   "+XX",
+   "+Z_",
+   "+_X",
+   "+ZZ"
+  ],
+  "qiskit_native": true
+ },
+ "CXSWAP": {
+  "num_qubits": 2,
+  "images": [
+   "+XX",
+   "+_Z",
+   "+X_",
+   "+ZZ"
+  ],
+  "qiskit_native": false
+ },
+ "CY": {
+  "num_qubits": 2,
+  "images": [
+   "+XY",
+   "+Z_",
+   "+ZX",
+   "+ZZ"
+  ],
+  "qiskit_native": true
+ },
+ "CZ": {
+  "num_qubits": 2,
+  "images": [
+   "+XZ",
+   "+Z_",
+   "+ZX",
+   "+_Z"
+  ],
+  "qiskit_native": true
+ },
+ "CZSWAP": {
+  "num_qubits": 2,
+  "images": [
+   "+ZX",
+   "+_Z",
+   "+XZ",
+   "+Z_"
+  ],
+  "qiskit_native": false
+ },
+ "C_NXYZ": {
+  "num_qubits": 1,
+  "images": [
+   "-Y",
+   "-X"
+  ],
+  "qiskit_native": false
+ },
+ "C_NZYX": {
+  "num_qubits": 1,
+  "images": [
+   "-Z",
+   "-Y"
+  ],
+  "qiskit_native": false
+ },
+ "C_XNYZ": {
+  "num_qubits": 1,
+  "images": [
+   "-Y",
+   "+X"
+  ],
+  "qiskit_native": false
+ },
+ "C_XYNZ": {
+  "num_qubits": 1,
+  "images": [
+   "+Y",
+   "-X"
+  ],
+  "qiskit_native": false
+ },
+ "C_XYZ": {
+  "num_qubits": 1,
+  "images": [
+   "+Y",
+   "+X"
+  ],
+  "qiskit_native": false
+ },
+ "C_ZNYX": {
+  "num_qubits": 1,
+  "images": [
+   "+Z",
+   "-Y"
+  ],
+  "qiskit_native": false
+ },
+ "C_ZYNX": {
+  "num_qubits": 1,
+  "images": [
+   "-Z",
+   "+Y"
+  ],
+  "qiskit_native": false
+ },
+ "C_ZYX": {
+  "num_qubits": 1,
+  "images": [
+   "+Z",
+   "+Y"
+  ],
+  "qiskit_native": false
+ },
+ "H": {
+  "num_qubits": 1,
+  "images": [
+   "+Z",
+   "+X"
+  ],
+  "qiskit_native": true
+ },
+ "H_NXY": {
+  "num_qubits": 1,
+  "images": [
+   "-Y",
+   "-Z"
+  ],
+  "qiskit_native": false
+ },
+ "H_NXZ": {
+  "num_qubits": 1,
+  "images": [
+   "-Z",
+   "-X"
+  ],
+  "qiskit_native": false
+ },
+ "H_NYZ": {
+  "num_qubits": 1,
+  "images": [
+   "-X",
+   "-Y"
+  ],
+  "qiskit_native": false
+ },
+ "H_XY": {
+  "num_qubits": 1,
+  "images": [
+   "+Y",
+   "-Z"
+  ],
+  "qiskit_native": false
+ },
+ "H_YZ": {
+  "num_qubits": 1,
+  "images": [
+   "-X",
+   "+Y"
+  ],
+  "qiskit_native": false
+ },
+ "I": {
+  "num_qubits": 1,
+  "images": [
+   "+X",
+   "+Z"
+  ],
+  "qiskit_native": true
+ },
+ "II": {
+  "num_qubits": 2,
+  "images": [
+   "+X_",
+   "+Z_",
+   "+_X",
+   "+_Z"
+  ],
+  "qiskit_native": true
+ },
+ "ISWAP": {
+  "num_qubits": 2,
+  "images": [
+   "+ZY",
+   "+_Z",
+   "+YZ",
+   "+Z_"
+  ],
+  "qiskit_native": true
+ },
+ "ISWAP_DAG": {
+  "num_qubits": 2,
+  "images": [
+   "-ZY",
+   "+_Z",
+   "-YZ",
+   "+Z_"
+  ],
+  "qiskit_native": false
+ },
+ "S": {
+  "num_qubits": 1,
+  "images": [
+   "+Y",
+   "+Z"
+  ],
+  "qiskit_native": true
+ },
+ "SQRT_X": {
+  "num_qubits": 1,
+  "images": [
+   "+X",
+   "-Y"
+  ],
+  "qiskit_native": true
+ },
+ "SQRT_XX": {
+  "num_qubits": 2,
+  "images": [
+   "+X_",
+   "-YX",
+   "+_X",
+   "-XY"
+  ],
+  "qiskit_native": false
+ },
+ "SQRT_XX_DAG": {
+  "num_qubits": 2,
+  "images": [
+   "+X_",
+   "+YX",
+   "+_X",
+   "+XY"
+  ],
+  "qiskit_native": false
+ },
+ "SQRT_X_DAG": {
+  "num_qubits": 1,
+  "images": [
+   "+X",
+   "+Y"
+  ],
+  "qiskit_native": true
+ },
+ "SQRT_Y": {
+  "num_qubits": 1,
+  "images": [
+   "-Z",
+   "+X"
+  ],
+  "qiskit_native": false
+ },
+ "SQRT_YY": {
+  "num_qubits": 2,
+  "images": [
+   "-ZY",
+   "+XY",
+   "-YZ",
+   "+YX"
+  ],
+  "qiskit_native": false
+ },
+ "SQRT_YY_DAG": {
+  "num_qubits": 2,
+  "images": [
+   "+ZY",
+   "-XY",
+   "+YZ",
+   "-YX"
+  ],
+  "qiskit_native": false
+ },
+ "SQRT_Y_DAG": {
+  "num_qubits": 1,
+  "images": [
+   "+Z",
+   "-X"
+  ],
+  "qiskit_native": false
+ },
+ "SQRT_ZZ": {
+  "num_qubits": 2,
+  "images": [
+   "+YZ",
+   "+Z_",
+   "+ZY",
+   "+_Z"
+  ],
+  "qiskit_native": false
+ },
+ "SQRT_ZZ_DAG": {
+  "num_qubits": 2,
+  "images": [
+   "-YZ",
+   "+Z_",
+   "-ZY",
+   "+_Z"
+  ],
+  "qiskit_native": false
+ },
+ "SWAP": {
+  "num_qubits": 2,
+  "images": [
+   "+_X",
+   "+_Z",
+   "+X_",
+   "+Z_"
+  ],
+  "qiskit_native": true
+ },
+ "SWAPCX": {
+  "num_qubits": 2,
+  "images": [
+   "+_X",
+   "+ZZ",
+   "+XX",
+   "+Z_"
+  ],
+  "qiskit_native": false
+ },
+ "S_DAG": {
+  "num_qubits": 1,
+  "images": [
+   "-Y",
+   "+Z"
+  ],
+  "qiskit_native": true
+ },
+ "X": {
+  "num_qubits": 1,
+  "images": [
+   "+X",
+   "-Z"
+  ],
+  "qiskit_native": true
+ },
+ "XCX": {
+  "num_qubits": 2,
+  "images": [
+   "+X_",
+   "+ZX",
+   "+_X",
+   "+XZ"
+  ],
+  "qiskit_native": false
+ },
+ "XCY": {
+  "num_qubits": 2,
+  "images": [
+   "+X_",
+   "+ZY",
+   "+XX",
+   "+XZ"
+  ],
+  "qiskit_native": false
+ },
+ "XCZ": {
+  "num_qubits": 2,
+  "images": [
+   "+X_",
+   "+ZZ",
+   "+XX",
+   "+_Z"
+  ],
+  "qiskit_native": true
+ },
+ "Y": {
+  "num_qubits": 1,
+  "images": [
+   "-X",
+   "-Z"
+  ],
+  "qiskit_native": true
+ },
+ "YCX": {
+  "num_qubits": 2,
+  "images": [
+   "+XX",
+   "+ZX",
+   "+_X",
+   "+YZ"
+  ],
+  "qiskit_native": false
+ },
+ "YCY": {
+  "num_qubits": 2,
+  "images": [
+   "+XY",
+   "+ZY",
+   "+YX",
+   "+YZ"
+  ],
+  "qiskit_native": false
+ },
+ "YCZ": {
+  "num_qubits": 2,
+  "images": [
+   "+XZ",
+   "+ZZ",
+   "+YX",
+   "+_Z"
+  ],
+  "qiskit_native": false
+ },
+ "Z": {
+  "num_qubits": 1,
+  "images": [
+   "-X",
+   "+Z"
+  ],
+  "qiskit_native": true
+ }
+}

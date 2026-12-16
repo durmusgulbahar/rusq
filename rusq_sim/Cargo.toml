@@ -1,11 +1,17 @@
 [package]
 name = "rusq_sim"
-version = "0.1.0"
-edition = "2024"
+description = "Statevector and density-matrix quantum simulators for Rusq"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-rusq_core = { path = "../rusq_core" }
-ndarray = "0.15"
-num-complex = "0.4"
-rand = "0.8"
-rayon = "1.10"
+rusq_core = { workspace = true }
+ndarray = { workspace = true }
+num-complex = { workspace = true }
+rand = { workspace = true }
+rayon = { workspace = true }

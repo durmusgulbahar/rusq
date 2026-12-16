@@ -1,9 +1,9 @@
-pub mod optimization;
-pub mod error;
 pub mod draw;
+pub mod error;
+pub mod optimization;
 
-pub use error::RusqError;
 pub use draw::draw as draw_circuit;
+pub use error::RusqError;
 
 use std::collections::HashMap;
 
@@ -33,7 +33,9 @@ pub struct Parameter {
 
 impl Parameter {
     pub fn new(name: &str) -> Self {
-        Self { name: name.to_string() }
+        Self {
+            name: name.to_string(),
+        }
     }
 }
 
@@ -77,7 +79,7 @@ impl std::fmt::Display for ParameterExpr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ParameterExpr::Literal(v) => write!(f, "{:.10}", v),
-            ParameterExpr::Param(p)   => write!(f, "{}", p.name),
+            ParameterExpr::Param(p) => write!(f, "{}", p.name),
         }
     }
 }
@@ -88,15 +90,21 @@ pub trait IntoParamExpr {
 }
 
 impl IntoParamExpr for f64 {
-    fn into_param_expr(self) -> ParameterExpr { ParameterExpr::Literal(self) }
+    fn into_param_expr(self) -> ParameterExpr {
+        ParameterExpr::Literal(self)
+    }
 }
 
 impl IntoParamExpr for Parameter {
-    fn into_param_expr(self) -> ParameterExpr { ParameterExpr::Param(self) }
+    fn into_param_expr(self) -> ParameterExpr {
+        ParameterExpr::Param(self)
+    }
 }
 
 impl IntoParamExpr for ParameterExpr {
-    fn into_param_expr(self) -> ParameterExpr { self }
+    fn into_param_expr(self) -> ParameterExpr {
+        self
+    }
 }
 
 // ─── Gate Enum (IR Nodes) ──────────────────────────────────────────────────
@@ -111,10 +119,10 @@ pub enum Gate {
     Z(VirtualQubit),
 
     // --- Phase Gates ---
-    S(VirtualQubit),    // Phase π/2
-    Sdg(VirtualQubit),  // Phase −π/2 (inverse S)
-    T(VirtualQubit),    // Phase π/4
-    Tdg(VirtualQubit),  // Phase −π/4 (inverse T)
+    S(VirtualQubit),   // Phase π/2
+    Sdg(VirtualQubit), // Phase −π/2 (inverse S)
+    T(VirtualQubit),   // Phase π/4
+    Tdg(VirtualQubit), // Phase −π/4 (inverse T)
 
     // --- Rotation Gates (angles may be symbolic) ---
     RX(VirtualQubit, ParameterExpr),
@@ -122,7 +130,7 @@ pub enum Gate {
     RZ(VirtualQubit, ParameterExpr),
 
     // --- Two-Qubit Gates ---
-    CX(VirtualQubit, VirtualQubit),   // CNOT: (control, target)
+    CX(VirtualQubit, VirtualQubit), // CNOT: (control, target)
     CZ(VirtualQubit, VirtualQubit),
     SWAP(VirtualQubit, VirtualQubit),
     /// Controlled-phase gate: applies e^{iθ} to |11⟩. (control, target, angle)
@@ -153,6 +161,38 @@ pub enum Gate {
         condition: (VirtualBit, bool),
         then_branch: Vec<Gate>,
     },
+}
+
+impl Gate {
+    /// Qubits this gate acts on directly (an `If` returns none; see its body).
+    pub fn qubits(&self) -> Vec<usize> {
+        match self {
+            Gate::H(q)
+            | Gate::X(q)
+            | Gate::Y(q)
+            | Gate::Z(q)
+            | Gate::S(q)
+            | Gate::Sdg(q)
+            | Gate::T(q)
+            | Gate::Tdg(q)
+            | Gate::RX(q, _)
+            | Gate::RY(q, _)
+            | Gate::RZ(q, _)
+            | Gate::Measure(q, _)
+            | Gate::Reset(q)
+            | Gate::DepolarizingNoise(q, _)
+            | Gate::AmplitudeDamping(q, _)
+            | Gate::PhaseDamping(q, _)
+            | Gate::BitFlip(q, _)
+            | Gate::PhaseFlip(q, _) => vec![q.0],
+            Gate::CX(a, b) | Gate::CZ(a, b) | Gate::SWAP(a, b) | Gate::CP(a, b, _) => {
+                vec![a.0, b.0]
+            }
+            Gate::CCX(a, b, c) => vec![a.0, b.0, c.0],
+            Gate::Barrier(qs) => qs.iter().map(|q| q.0).collect(),
+            Gate::If { .. } => vec![],
+        }
+    }
 }
 
 // ─── Register Types ────────────────────────────────────────────────────────
@@ -218,7 +258,11 @@ impl QuantumCircuit {
     /// Adds a named qubit register. Returns the global start index (offset).
     pub fn add_register(&mut self, name: &str, size: usize) -> usize {
         let offset = self.num_qubits;
-        self.registers.push(Register { name: name.to_string(), size, offset });
+        self.registers.push(Register {
+            name: name.to_string(),
+            size,
+            offset,
+        });
         self.num_qubits += size;
         offset
     }
@@ -226,7 +270,11 @@ impl QuantumCircuit {
     /// Adds a named classical register. Returns the global start index (offset).
     pub fn add_classical_register(&mut self, name: &str, size: usize) -> usize {
         let offset = self.num_bits;
-        self.classical_registers.push(ClassicalRegister { name: name.to_string(), size, offset });
+        self.classical_registers.push(ClassicalRegister {
+            name: name.to_string(),
+            size,
+            offset,
+        });
         self.num_bits += size;
         offset
     }
@@ -235,18 +283,38 @@ impl QuantumCircuit {
         self.instructions.push(gate);
     }
 
-    pub fn num_qubits(&self) -> usize { self.num_qubits }
-    pub fn num_bits(&self) -> usize { self.num_bits }
+    pub fn num_qubits(&self) -> usize {
+        self.num_qubits
+    }
+    pub fn num_bits(&self) -> usize {
+        self.num_bits
+    }
 
     // --- Single-Qubit Gates ---
-    pub fn h(&mut self, qubit: usize)   { self.add_gate(Gate::H(VirtualQubit(qubit))); }
-    pub fn x(&mut self, qubit: usize)   { self.add_gate(Gate::X(VirtualQubit(qubit))); }
-    pub fn y(&mut self, qubit: usize)   { self.add_gate(Gate::Y(VirtualQubit(qubit))); }
-    pub fn z(&mut self, qubit: usize)   { self.add_gate(Gate::Z(VirtualQubit(qubit))); }
-    pub fn s(&mut self, qubit: usize)   { self.add_gate(Gate::S(VirtualQubit(qubit))); }
-    pub fn sdg(&mut self, qubit: usize) { self.add_gate(Gate::Sdg(VirtualQubit(qubit))); }
-    pub fn t(&mut self, qubit: usize)   { self.add_gate(Gate::T(VirtualQubit(qubit))); }
-    pub fn tdg(&mut self, qubit: usize) { self.add_gate(Gate::Tdg(VirtualQubit(qubit))); }
+    pub fn h(&mut self, qubit: usize) {
+        self.add_gate(Gate::H(VirtualQubit(qubit)));
+    }
+    pub fn x(&mut self, qubit: usize) {
+        self.add_gate(Gate::X(VirtualQubit(qubit)));
+    }
+    pub fn y(&mut self, qubit: usize) {
+        self.add_gate(Gate::Y(VirtualQubit(qubit)));
+    }
+    pub fn z(&mut self, qubit: usize) {
+        self.add_gate(Gate::Z(VirtualQubit(qubit)));
+    }
+    pub fn s(&mut self, qubit: usize) {
+        self.add_gate(Gate::S(VirtualQubit(qubit)));
+    }
+    pub fn sdg(&mut self, qubit: usize) {
+        self.add_gate(Gate::Sdg(VirtualQubit(qubit)));
+    }
+    pub fn t(&mut self, qubit: usize) {
+        self.add_gate(Gate::T(VirtualQubit(qubit)));
+    }
+    pub fn tdg(&mut self, qubit: usize) {
+        self.add_gate(Gate::Tdg(VirtualQubit(qubit)));
+    }
 
     // --- Rotation Gates (accept f64 or Parameter via IntoParamExpr) ---
     pub fn rx(&mut self, qubit: usize, theta: impl IntoParamExpr) {
@@ -268,7 +336,11 @@ impl QuantumCircuit {
     }
     /// Controlled-phase: applies e^{iθ} to |11⟩. Accepts f64 or Parameter.
     pub fn cp(&mut self, control: usize, target: usize, theta: impl IntoParamExpr) {
-        self.add_gate(Gate::CP(VirtualQubit(control), VirtualQubit(target), theta.into_param_expr()));
+        self.add_gate(Gate::CP(
+            VirtualQubit(control),
+            VirtualQubit(target),
+            theta.into_param_expr(),
+        ));
     }
     pub fn swap(&mut self, q1: usize, q2: usize) {
         self.add_gate(Gate::SWAP(VirtualQubit(q1), VirtualQubit(q2)));
@@ -276,13 +348,29 @@ impl QuantumCircuit {
 
     // --- Three-Qubit Gates ---
     pub fn ccx(&mut self, c1: usize, c2: usize, target: usize) {
-        self.add_gate(Gate::CCX(VirtualQubit(c1), VirtualQubit(c2), VirtualQubit(target)));
+        self.add_gate(Gate::CCX(
+            VirtualQubit(c1),
+            VirtualQubit(c2),
+            VirtualQubit(target),
+        ));
     }
 
     // --- Measurement & Control ---
     pub fn measure(&mut self, qubit: usize, bit: usize) {
         self.add_gate(Gate::Measure(VirtualQubit(qubit), VirtualBit(bit)));
     }
+    /// Measure every qubit into a new classical register named `meas`.
+    ///
+    /// Qubit `i` is measured into `meas[i]`. Existing classical bits are kept,
+    /// so `meas` starts after them.
+    pub fn measure_all(&mut self) {
+        let n = self.num_qubits;
+        let offset = self.add_classical_register("meas", n);
+        for q in 0..n {
+            self.measure(q, offset + q);
+        }
+    }
+
     pub fn reset(&mut self, qubit: usize) {
         self.add_gate(Gate::Reset(VirtualQubit(qubit)));
     }
@@ -290,7 +378,9 @@ impl QuantumCircuit {
         self.add_gate(Gate::Barrier(vec![]));
     }
     pub fn barrier_qubits(&mut self, qubits: Vec<usize>) {
-        self.add_gate(Gate::Barrier(qubits.into_iter().map(VirtualQubit).collect()));
+        self.add_gate(Gate::Barrier(
+            qubits.into_iter().map(VirtualQubit).collect(),
+        ));
     }
 
     // --- Noise Channels ---
@@ -358,7 +448,9 @@ impl QuantumCircuit {
                     | Gate::RY(_, ParameterExpr::Param(p))
                     | Gate::RZ(_, ParameterExpr::Param(p))
                     | Gate::CP(_, _, ParameterExpr::Param(p)) => {
-                        if !out.contains(p) { out.push(p.clone()); }
+                        if !out.contains(p) {
+                            out.push(p.clone());
+                        }
                     }
                     Gate::If { then_branch, .. } => collect(then_branch, out),
                     _ => {}
@@ -375,10 +467,7 @@ impl QuantumCircuit {
     /// Returns a new fully-bound circuit; the original is unchanged.
     /// Returns `Err` if any parameter listed in the circuit is missing from `params`.
     pub fn bind(&self, params: &HashMap<&str, f64>) -> Result<QuantumCircuit, RusqError> {
-        let map: HashMap<String, f64> = params
-            .iter()
-            .map(|(&k, &v)| (k.to_string(), v))
-            .collect();
+        let map: HashMap<String, f64> = params.iter().map(|(&k, &v)| (k.to_string(), v)).collect();
 
         fn bind_gate(gate: &Gate, map: &HashMap<String, f64>) -> Result<Gate, RusqError> {
             match gate {
@@ -386,12 +475,18 @@ impl QuantumCircuit {
                 Gate::RY(q, expr) => Ok(Gate::RY(*q, expr.substitute(map)?)),
                 Gate::RZ(q, expr) => Ok(Gate::RZ(*q, expr.substitute(map)?)),
                 Gate::CP(c, t, expr) => Ok(Gate::CP(*c, *t, expr.substitute(map)?)),
-                Gate::If { condition, then_branch } => {
+                Gate::If {
+                    condition,
+                    then_branch,
+                } => {
                     let bound = then_branch
                         .iter()
                         .map(|g| bind_gate(g, map))
                         .collect::<Result<Vec<_>, _>>()?;
-                    Ok(Gate::If { condition: *condition, then_branch: bound })
+                    Ok(Gate::If {
+                        condition: *condition,
+                        then_branch: bound,
+                    })
                 }
                 other => Ok(other.clone()),
             }
@@ -407,6 +502,46 @@ impl QuantumCircuit {
         Ok(result)
     }
 
+    /// Check that the circuit is well formed:
+    /// every qubit and bit index exists, no gate uses the same qubit twice,
+    /// and every noise probability is in `[0, 1]`.
+    pub fn validate(&self) -> Result<(), RusqError> {
+        fn check(qc: &QuantumCircuit, gates: &[Gate]) -> Result<(), RusqError> {
+            for gate in gates {
+                let qubits = gate.qubits();
+                for (i, &q) in qubits.iter().enumerate() {
+                    if q >= qc.num_qubits {
+                        return Err(RusqError::QubitOutOfBounds(q, qc.num_qubits));
+                    }
+                    if !matches!(gate, Gate::Barrier(_)) && qubits[..i].contains(&q) {
+                        return Err(RusqError::DuplicateQubit(q));
+                    }
+                }
+                match gate {
+                    Gate::Measure(_, b)
+                    | Gate::If {
+                        condition: (b, _), ..
+                    } if b.0 >= qc.num_bits => {
+                        return Err(RusqError::BitOutOfBounds(b.0, qc.num_bits));
+                    }
+                    Gate::DepolarizingNoise(_, p)
+                    | Gate::AmplitudeDamping(_, p)
+                    | Gate::PhaseDamping(_, p)
+                    | Gate::BitFlip(_, p)
+                    | Gate::PhaseFlip(_, p)
+                        if !(0.0..=1.0).contains(p) =>
+                    {
+                        return Err(RusqError::InvalidProbability(*p));
+                    }
+                    Gate::If { then_branch, .. } => check(qc, then_branch)?,
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        check(self, &self.instructions)
+    }
+
     /// Return an ASCII diagram of the circuit as a `String`.
     ///
     /// Qubit wires use `─`, classical wires use `═`.
@@ -417,7 +552,9 @@ impl QuantumCircuit {
 }
 
 impl Default for QuantumCircuit {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 // ─── Unit Tests ───────────────────────────────────────────────────────────
@@ -437,7 +574,7 @@ mod tests {
     fn test_rx_with_f64() {
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 1);
-        qc.rx(0, 1.5707963);
+        qc.rx(0, std::f64::consts::FRAC_PI_2);
         assert_eq!(qc.parameters().len(), 0);
         matches!(&qc.instructions[0], Gate::RX(_, ParameterExpr::Literal(_)));
     }
@@ -480,7 +617,10 @@ mod tests {
 
         let result = qc.bind(&HashMap::new());
         assert!(result.is_err(), "bind should fail for missing parameter");
-        assert!(matches!(result.unwrap_err(), RusqError::UnboundParameter(_)));
+        assert!(matches!(
+            result.unwrap_err(),
+            RusqError::UnboundParameter(_)
+        ));
     }
 
     #[test]
@@ -521,8 +661,122 @@ mod tests {
 
     #[test]
     fn test_param_expr_display_literal() {
-        let expr = ParameterExpr::Literal(1.5707963268);
+        let expr = ParameterExpr::Literal(std::f64::consts::FRAC_PI_2);
         assert!(expr.to_string().starts_with("1.57079632"));
+    }
+
+    fn small() -> QuantumCircuit {
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 2);
+        qc.add_classical_register("c", 1);
+        qc
+    }
+
+    #[test]
+    fn test_validate_accepts_valid_circuit() {
+        let mut qc = small();
+        qc.h(0);
+        qc.cx(0, 1);
+        qc.depolarizing(1, 0.0);
+        qc.bit_flip(0, 1.0);
+        qc.measure(1, 0);
+        let mut fix = QuantumCircuit::new();
+        fix.x(1);
+        qc.if_true(0, fix);
+        assert!(qc.validate().is_ok());
+    }
+
+    #[test]
+    fn test_validate_rejects_qubit_out_of_range() {
+        let mut qc = small();
+        qc.x(5);
+        assert!(matches!(
+            qc.validate(),
+            Err(RusqError::QubitOutOfBounds(5, 2))
+        ));
+    }
+
+    #[test]
+    fn test_validate_rejects_qubit_out_of_range_inside_if() {
+        let mut qc = small();
+        let mut inner = QuantumCircuit::new();
+        inner.cx(0, 9);
+        qc.if_true(0, inner);
+        assert!(matches!(
+            qc.validate(),
+            Err(RusqError::QubitOutOfBounds(9, 2))
+        ));
+    }
+
+    #[test]
+    fn test_validate_rejects_bit_out_of_range() {
+        let mut qc = small();
+        qc.measure(0, 7);
+        assert!(matches!(
+            qc.validate(),
+            Err(RusqError::BitOutOfBounds(7, 1))
+        ));
+        let mut qc = small();
+        qc.if_true(3, QuantumCircuit::new());
+        assert!(matches!(
+            qc.validate(),
+            Err(RusqError::BitOutOfBounds(3, 1))
+        ));
+    }
+
+    #[test]
+    fn test_validate_rejects_repeated_qubit_in_gate() {
+        let mut qc = small();
+        qc.cx(1, 1);
+        assert!(matches!(qc.validate(), Err(RusqError::DuplicateQubit(1))));
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 3);
+        qc.ccx(0, 2, 0);
+        assert!(matches!(qc.validate(), Err(RusqError::DuplicateQubit(0))));
+    }
+
+    #[test]
+    fn test_validate_rejects_bad_probabilities() {
+        for p in [-0.1, 1.5, f64::NAN] {
+            let mut qc = small();
+            qc.amplitude_damping(0, p);
+            assert!(
+                matches!(qc.validate(), Err(RusqError::InvalidProbability(_))),
+                "p = {p}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_measure_all_adds_register_and_measurements() {
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 3);
+        qc.h(0);
+        qc.measure_all();
+        assert_eq!(qc.num_bits(), 3);
+        assert_eq!(qc.classical_registers.last().unwrap().name, "meas");
+        let measures: Vec<_> = qc
+            .instructions
+            .iter()
+            .filter_map(|g| match g {
+                Gate::Measure(q, b) => Some((q.0, b.0)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(measures, vec![(0, 0), (1, 1), (2, 2)]);
+    }
+
+    #[test]
+    fn test_measure_all_appends_after_existing_bits() {
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 2);
+        qc.add_classical_register("syndrome", 1);
+        qc.measure_all();
+        assert_eq!(qc.num_bits(), 3);
+        assert!(
+            qc.instructions
+                .contains(&Gate::Measure(VirtualQubit(1), VirtualBit(2)))
+        );
     }
 
     #[test]

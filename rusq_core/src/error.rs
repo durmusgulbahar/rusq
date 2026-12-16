@@ -1,5 +1,4 @@
-/// Rusq SDK'nın merkezi hata tipi.
-/// thiserror ile tanımlandığı için Display ve Error trait'leri otomatik implement edilir.
+/// Central error type of the Rusq SDK.
 #[derive(thiserror::Error, Debug)]
 pub enum RusqError {
     #[error("Qubit index {0} out of bounds (circuit has {1} qubits)")]
@@ -7,6 +6,9 @@ pub enum RusqError {
 
     #[error("Classical bit index {0} out of bounds (circuit has {1} bits)")]
     BitOutOfBounds(usize, usize),
+
+    #[error("Qubit {0} is used more than once in a single gate")]
+    DuplicateQubit(usize),
 
     #[error("Register '{0}' not found")]
     RegisterNotFound(String),

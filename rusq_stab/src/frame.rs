@@ -1,0 +1,713 @@
+//! Pauli frame simulator: samples detection events and observable flips.
+//!
+//! Same model as Stim's `FrameSimulator`. Each shot carries a Pauli frame, the
+//! difference between the noisy run and a noiseless reference run. Measurement
+//! results are stored as flips relative to that reference. Detection events are
+//! deviations from the noiseless detector values, so no reference sample is needed.
+//!
+//! Layout: one bit per shot. Row `q` of `x`/`z` holds the X/Z frame component of
+//! qubit `q` for every shot of the batch, `words` u64s per row.
+//!
+//! Frame randomization ("gauge" randomization): after a collapse, the measured
+//! Pauli stabilizes the state, so applying it changes nothing physically. Applying
+//! it at random makes later non-deterministic measurements come out random, as
+//! they should. Turning it off (`randomize = false`) makes runs deterministic,
+//! which the tests use to compare with Stim bit for bit.
+
+// Word loops index several rows of the same buffers at once; iterators would obscure that.
+#![allow(clippy::needless_range_loop)]
+
+use crate::circuit::{Circuit, Instruction, Item, Target};
+use crate::gates::{Gate, frame_matrix};
+use crate::rng::Rng;
+
+/// Shots simulated together in one pass over the circuit.
+pub const BATCH_SHOTS: usize = 1024;
+
+pub struct FrameSim {
+    pub num_qubits: usize,
+    /// Shots in this batch (bits beyond it in the last word are unused).
+    pub shots: usize,
+    words: usize,
+    x: Vec<u64>,
+    z: Vec<u64>,
+    /// Ring buffer of measurement result flips, `cap` rows.
+    rec: Vec<u64>,
+    rec_cap: usize,
+    rec_count: u64,
+    dets: Vec<u64>,
+    det_count: usize,
+    obs: Vec<u64>,
+    /// Per shot: whether an error of the current E / ELSE_CORRELATED_ERROR chain happened.
+    chain: Vec<u64>,
+    rng: Rng,
+    randomize: bool,
+}
+
+impl FrameSim {
+    /// `keep_measurements` is how many of the latest measurement results stay
+    /// readable (at least the circuit's `max_lookback`).
+    pub fn new(
+        num_qubits: usize,
+        shots: usize,
+        keep_measurements: usize,
+        num_detectors: usize,
+        num_observables: usize,
+        rng: Rng,
+        randomize: bool,
+    ) -> FrameSim {
+        let words = shots.div_ceil(64);
+        let rec_cap = keep_measurements.max(1);
+        let mut sim = FrameSim {
+            num_qubits,
+            shots,
+            words,
+            x: vec![0; num_qubits * words],
+            z: vec![0; num_qubits * words],
+            rec: vec![0; rec_cap * words],
+            rec_cap,
+            rec_count: 0,
+            dets: vec![0; num_detectors * words],
+            det_count: 0,
+            obs: vec![0; num_observables * words],
+            chain: vec![0; words],
+            rng,
+            randomize,
+        };
+        if randomize {
+            for w in 0..sim.z.len() {
+                sim.z[w] = sim.rng.next_u64();
+            }
+        }
+        sim
+    }
+
+    /// A simulator sized for `circuit`, keeping only the measurements detectors need.
+    pub fn for_circuit(circuit: &Circuit, shots: usize, rng: Rng) -> FrameSim {
+        let s = circuit.stats();
+        FrameSim::new(
+            s.num_qubits as usize,
+            shots,
+            s.max_lookback as usize,
+            s.num_detectors as usize,
+            s.num_observables as usize,
+            rng,
+            true,
+        )
+    }
+
+    // ------------------------------------------------------------ frame access
+
+    pub fn frame(&self, shot: usize, q: usize) -> (bool, bool) {
+        let (w, b) = (q * self.words + shot / 64, shot % 64);
+        ((self.x[w] >> b) & 1 == 1, (self.z[w] >> b) & 1 == 1)
+    }
+
+    pub fn set_frame(&mut self, shot: usize, q: usize, x: bool, z: bool) {
+        let (w, b) = (q * self.words + shot / 64, shot % 64);
+        self.x[w] = (self.x[w] & !(1 << b)) | ((x as u64) << b);
+        self.z[w] = (self.z[w] & !(1 << b)) | ((z as u64) << b);
+    }
+
+    /// Flip of measurement `k` (counted from the start) in `shot`; it must still be kept.
+    pub fn measurement(&self, k: u64, shot: usize) -> bool {
+        assert!(
+            k < self.rec_count && self.rec_count - k <= self.rec_cap as u64,
+            "measurement {k} not kept"
+        );
+        let row = (k % self.rec_cap as u64) as usize;
+        (self.rec[row * self.words + shot / 64] >> (shot % 64)) & 1 == 1
+    }
+
+    /// Measurement `k` for every shot, one bit per shot (64 shots per word).
+    /// Bits past the last shot in the final word are unspecified.
+    pub fn measurement_row(&self, k: u64) -> &[u64] {
+        assert!(
+            k < self.rec_count && self.rec_count - k <= self.rec_cap as u64,
+            "measurement {k} not kept"
+        );
+        let row = (k % self.rec_cap as u64) as usize;
+        &self.rec[row * self.words..(row + 1) * self.words]
+    }
+
+    pub fn num_measurements(&self) -> u64 {
+        self.rec_count
+    }
+
+    pub fn detector(&self, k: usize, shot: usize) -> bool {
+        (self.dets[k * self.words + shot / 64] >> (shot % 64)) & 1 == 1
+    }
+
+    pub fn observable(&self, k: usize, shot: usize) -> bool {
+        (self.obs[k * self.words + shot / 64] >> (shot % 64)) & 1 == 1
+    }
+
+    /// Detection events as rows of words, one row per detector.
+    pub fn detector_rows(&self) -> &[u64] {
+        &self.dets[..self.det_count * self.words]
+    }
+
+    pub fn observable_rows(&self) -> &[u64] {
+        &self.obs
+    }
+
+    // ------------------------------------------------------------ running
+
+    /// Runs the whole circuit. Fails on problems `Circuit::check` reports
+    /// (Stim fails on the same circuits while sampling).
+    pub fn run(&mut self, circuit: &Circuit) -> Result<(), String> {
+        if let Some(issue) = circuit.check().into_iter().next() {
+            return Err(format!("line {}: {}", issue.line, issue.message));
+        }
+        let s = circuit.stats();
+        if s.num_qubits as usize > self.num_qubits
+            || s.max_lookback as usize > self.rec_cap
+            || s.num_observables as usize * self.words > self.obs.len()
+            || s.num_detectors as usize * self.words > self.dets.len() - self.det_count * self.words
+        {
+            return Err("simulator is too small for this circuit".to_string());
+        }
+        self.run_items(circuit);
+        Ok(())
+    }
+
+    fn run_items(&mut self, circuit: &Circuit) {
+        for item in circuit.items() {
+            match item {
+                Item::Instruction(inst) => self.apply(&inst),
+                Item::Repeat { count, body, .. } => {
+                    for _ in 0..count {
+                        self.run_items(body);
+                    }
+                }
+            }
+        }
+    }
+
+    fn row(&self, q: usize) -> std::ops::Range<usize> {
+        q * self.words..(q + 1) * self.words
+    }
+
+    fn random_row(&mut self) -> Vec<u64> {
+        (0..self.words).map(|_| self.rng.next_u64()).collect()
+    }
+
+    fn apply(&mut self, inst: &Instruction<'_>) {
+        use Gate::*;
+        let t = inst.targets;
+        let p = inst.args.first().copied().unwrap_or(0.0);
+        match inst.gate {
+            // No effect on frames.
+            Tick | QubitCoords | ShiftCoords | I | X | Y | Z | Ii | IError | IiError => {}
+
+            Detector => {
+                let row = self.xor_records(t);
+                let base = self.det_count * self.words;
+                self.dets[base..base + self.words].copy_from_slice(&row);
+                self.det_count += 1;
+            }
+            ObservableInclude => {
+                let k = inst.args[0] as usize;
+                for &target in t {
+                    let row = if target.is_record() {
+                        self.lookback(target.value() as u64).to_vec()
+                    } else {
+                        self.anticommutation(&[target])
+                    };
+                    for w in 0..self.words {
+                        self.obs[k * self.words + w] ^= row[w];
+                    }
+                }
+            }
+
+            M | Mx | My | Mr | Mrx | Mry => {
+                for &target in t {
+                    let q = target.value() as usize;
+                    let r = self.row(q);
+                    let result: Vec<u64> = match inst.gate {
+                        M | Mr => self.x[r.clone()].to_vec(),
+                        Mx | Mrx => self.z[r.clone()].to_vec(),
+                        _ => (0..self.words)
+                            .map(|w| self.x[r.start + w] ^ self.z[r.start + w])
+                            .collect(),
+                    };
+                    self.push_result(result, p);
+                    match inst.gate {
+                        M => self.randomize_component(q, false, true),
+                        Mx => self.randomize_component(q, true, false),
+                        My => self.randomize_component(q, true, true),
+                        Mr => self.reset(q, Gate::R),
+                        Mrx => self.reset(q, Gate::Rx),
+                        _ => self.reset(q, Gate::Ry),
+                    }
+                }
+            }
+            R | Rx | Ry => {
+                for &target in t {
+                    self.reset(target.value() as usize, inst.gate);
+                }
+            }
+
+            Mpp | Mxx | Myy | Mzz => {
+                for product in pauli_products(inst.gate, t) {
+                    let result = self.anticommutation(&product);
+                    self.push_result(result, p);
+                    if self.randomize {
+                        let r = self.random_row();
+                        self.xor_pauli(&product, &r);
+                    }
+                }
+            }
+            Spp | SppDag => {
+                for product in pauli_products(inst.gate, t) {
+                    let c = self.anticommutation(&product);
+                    self.xor_pauli(&product, &c);
+                }
+            }
+            Mpad => {
+                for _ in t {
+                    self.push_result(vec![0; self.words], p);
+                }
+            }
+
+            XError | YError | ZError | Depolarize1 | PauliChannel1 => {
+                // Disjoint Pauli probabilities [px, py, pz].
+                let probs = match inst.gate {
+                    XError => [p, 0.0, 0.0],
+                    YError => [0.0, p, 0.0],
+                    ZError => [0.0, 0.0, p],
+                    Depolarize1 => [p / 3.0; 3],
+                    _ => [inst.args[0], inst.args[1], inst.args[2]],
+                };
+                self.pauli_channel(t, 1, &probs);
+            }
+            Depolarize2 | PauliChannel2 => {
+                let probs: Vec<f64> = if inst.gate == Depolarize2 {
+                    vec![p / 15.0; 15]
+                } else {
+                    inst.args.to_vec()
+                };
+                self.pauli_channel(t, 2, &probs);
+            }
+            CorrelatedError | ElseCorrelatedError => {
+                if inst.gate == CorrelatedError {
+                    self.chain.iter_mut().for_each(|w| *w = 0);
+                }
+                let mut hits = vec![0u64; self.words];
+                self.rng
+                    .for_each_hit(p, self.shots, |s| hits[s / 64] |= 1 << (s % 64));
+                for w in 0..self.words {
+                    hits[w] &= !self.chain[w];
+                    self.chain[w] |= hits[w];
+                }
+                self.xor_pauli(t, &hits);
+            }
+            HeraldedErase | HeraldedPauliChannel1 => {
+                // Disjoint probabilities of [herald+I, herald+X, herald+Y, herald+Z].
+                let probs = if inst.gate == HeraldedErase {
+                    [p / 4.0; 4]
+                } else {
+                    [inst.args[0], inst.args[1], inst.args[2], inst.args[3]]
+                };
+                let total: f64 = probs.iter().sum();
+                let first = self.rec_count;
+                for _ in t {
+                    self.push_result(vec![0; self.words], 0.0);
+                }
+                let shots = self.shots;
+                let mut hits = Vec::new();
+                self.rng
+                    .for_each_hit(total, t.len() * shots, |k| hits.push(k));
+                for k in hits {
+                    let (ti, s) = (k / shots, k % shots);
+                    let pauli = choose(&probs, self.rng.next_f64() * total);
+                    self.flip(t[ti].value() as usize, s, pauli);
+                    if t.len() - ti > self.rec_cap {
+                        continue; // This herald is already outside the kept records.
+                    }
+                    let row = ((first + ti as u64) % self.rec_cap as u64) as usize;
+                    self.rec[row * self.words + s / 64] |= 1 << (s % 64);
+                }
+            }
+
+            Cx | Cy | Cz | Xcz | Ycz if t.iter().any(|t| t.is_bit()) => {
+                for pair in t.chunks(2) {
+                    self.controlled_pair(inst.gate, pair[0], pair[1]);
+                }
+            }
+
+            Repeat => unreachable!("REPEAT is an item, not an instruction"),
+
+            g => {
+                let m = frame_matrix(g).expect("every remaining gate is unitary");
+                if g.has(crate::gates::TARGETS_PAIRS) {
+                    for pair in t.chunks(2) {
+                        self.apply_matrix2(&m, pair[0].value() as usize, pair[1].value() as usize);
+                    }
+                } else {
+                    for &target in t {
+                        self.apply_matrix1(&m, target.value() as usize);
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_matrix1(&mut self, m: &[u8; 4], q: usize) {
+        let r = self.row(q);
+        for w in r {
+            let input = [self.x[w], self.z[w]];
+            let out = |row: u8| -> u64 {
+                (0..2)
+                    .filter(|i| row >> i & 1 == 1)
+                    .fold(0, |acc, i| acc ^ input[i])
+            };
+            let (nx, nz) = (out(m[0]), out(m[1]));
+            self.x[w] = nx;
+            self.z[w] = nz;
+        }
+    }
+
+    fn apply_matrix2(&mut self, m: &[u8; 4], a: usize, b: usize) {
+        let (ra, rb) = (self.row(a).start, self.row(b).start);
+        for w in 0..self.words {
+            let input = [
+                self.x[ra + w],
+                self.z[ra + w],
+                self.x[rb + w],
+                self.z[rb + w],
+            ];
+            let out = |row: u8| -> u64 {
+                (0..4)
+                    .filter(|i| row >> i & 1 == 1)
+                    .fold(0, |acc, i| acc ^ input[i])
+            };
+            let o = [out(m[0]), out(m[1]), out(m[2]), out(m[3])];
+            self.x[ra + w] = o[0];
+            self.z[ra + w] = o[1];
+            self.x[rb + w] = o[2];
+            self.z[rb + w] = o[3];
+        }
+    }
+
+    /// CX/CY/CZ/XCZ/YCZ pairs where a measurement record or sweep bit is involved.
+    fn controlled_pair(&mut self, gate: Gate, a: Target, b: Target) {
+        // Normalize to (control, target, flips X?, flips Z?) with a Z-type control.
+        let (control, target, fx, fz) = match gate {
+            Gate::Cx => (a, b, true, false),
+            Gate::Cy => (a, b, true, true),
+            Gate::Xcz => (b, a, true, false),
+            Gate::Ycz => (b, a, true, true),
+            _ if a.is_bit() => (a, b, false, true), // CZ is symmetric.
+            _ => (b, a, false, true),
+        };
+        if !control.is_bit() {
+            // Both qubits: use the unitary action.
+            let m = frame_matrix(gate).unwrap();
+            self.apply_matrix2(&m, a.value() as usize, b.value() as usize);
+            return;
+        }
+        if target.is_bit() || control.is_sweep() {
+            return; // Two bits, or a sweep bit (no sweep data, so it is 0): no effect.
+        }
+        let bits = self.lookback(control.value() as u64).to_vec();
+        let r = self.row(target.value() as usize);
+        for w in 0..self.words {
+            if fx {
+                self.x[r.start + w] ^= bits[w];
+            }
+            if fz {
+                self.z[r.start + w] ^= bits[w];
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    fn lookback(&self, k: u64) -> &[u64] {
+        let row = ((self.rec_count - k) % self.rec_cap as u64) as usize;
+        &self.rec[row * self.words..(row + 1) * self.words]
+    }
+
+    fn xor_records(&self, targets: &[Target]) -> Vec<u64> {
+        let mut row = vec![0u64; self.words];
+        for t in targets {
+            let r = self.lookback(t.value() as u64);
+            for w in 0..self.words {
+                row[w] ^= r[w];
+            }
+        }
+        row
+    }
+
+    /// Appends a measurement result row, flipping each shot with probability `p`.
+    fn push_result(&mut self, mut result: Vec<u64>, p: f64) {
+        self.rng
+            .for_each_hit(p, self.shots, |s| result[s / 64] ^= 1 << (s % 64));
+        let row = (self.rec_count % self.rec_cap as u64) as usize;
+        self.rec[row * self.words..(row + 1) * self.words].copy_from_slice(&result);
+        self.rec_count += 1;
+    }
+
+    /// Per shot: does the frame anticommute with the product of these Pauli targets?
+    fn anticommutation(&self, product: &[Target]) -> Vec<u64> {
+        let mut row = vec![0u64; self.words];
+        for t in product {
+            let r = self.row(t.value() as usize);
+            let (tx, tz) = pauli_bits(*t);
+            for w in 0..self.words {
+                if tx {
+                    row[w] ^= self.z[r.start + w];
+                }
+                if tz {
+                    row[w] ^= self.x[r.start + w];
+                }
+            }
+        }
+        row
+    }
+
+    /// Multiplies the Pauli product into the frame of the shots set in `mask`.
+    fn xor_pauli(&mut self, product: &[Target], mask: &[u64]) {
+        for t in product.iter().filter(|t| !t.is_combiner()) {
+            let r = self.row(t.value() as usize);
+            let (tx, tz) = pauli_bits(*t);
+            for w in 0..self.words {
+                if tx {
+                    self.x[r.start + w] ^= mask[w];
+                }
+                if tz {
+                    self.z[r.start + w] ^= mask[w];
+                }
+            }
+        }
+    }
+
+    fn randomize_component(&mut self, q: usize, x: bool, z: bool) {
+        if !self.randomize {
+            return;
+        }
+        let rand = self.random_row();
+        let r = self.row(q);
+        for w in 0..self.words {
+            if x {
+                self.x[r.start + w] ^= rand[w];
+            }
+            if z {
+                self.z[r.start + w] ^= rand[w];
+            }
+        }
+    }
+
+    /// Reset frames, as in Stim: the measured basis component is cleared and the
+    /// gauge component is randomized (kept when randomization is off).
+    fn reset(&mut self, q: usize, gate: Gate) {
+        let r = self.row(q);
+        let rand = if self.randomize {
+            Some(self.random_row())
+        } else {
+            None
+        };
+        for w in 0..self.words {
+            let i = r.start + w;
+            match gate {
+                Gate::R => {
+                    self.x[i] = 0;
+                    if let Some(rand) = &rand {
+                        self.z[i] = rand[w];
+                    }
+                }
+                Gate::Rx => {
+                    self.z[i] = 0;
+                    if let Some(rand) = &rand {
+                        self.x[i] = rand[w];
+                    }
+                }
+                _ => {
+                    if let Some(rand) = &rand {
+                        self.z[i] = rand[w];
+                    }
+                    self.x[i] = self.z[i];
+                }
+            }
+        }
+    }
+
+    /// Applies one of `probs.len()` disjoint Pauli errors to each target group.
+    /// `probs[k-1]` is the probability of Pauli index `k`: per qubit 1=X, 2=Y, 3=Z,
+    /// first target in the higher digit (Stim's PAULI_CHANNEL_2 order IX, IY, ..., ZZ).
+    fn pauli_channel(&mut self, targets: &[Target], arity: usize, probs: &[f64]) {
+        let total: f64 = probs.iter().sum();
+        let shots = self.shots;
+        let mut hits = Vec::new();
+        self.rng
+            .for_each_hit(total, targets.len() / arity * shots, |k| hits.push(k));
+        for k in hits {
+            let (group, s) = (k / shots, k % shots);
+            let index = choose(probs, self.rng.next_f64() * total) + 1;
+            if arity == 1 {
+                self.flip(targets[group].value() as usize, s, index);
+            } else {
+                self.flip(targets[2 * group].value() as usize, s, index / 4);
+                self.flip(targets[2 * group + 1].value() as usize, s, index % 4);
+            }
+        }
+    }
+
+    /// Multiplies Pauli `p` (0=I, 1=X, 2=Y, 3=Z) into the frame of one qubit in one shot.
+    fn flip(&mut self, q: usize, shot: usize, p: usize) {
+        let (w, b) = (q * self.words + shot / 64, shot % 64);
+        if p == 1 || p == 2 {
+            self.x[w] ^= 1 << b;
+        }
+        if p == 2 || p == 3 {
+            self.z[w] ^= 1 << b;
+        }
+    }
+}
+
+/// Index of the disjoint outcome that `u` (in `[0, sum)`) falls into.
+fn choose(probs: &[f64], u: f64) -> usize {
+    let mut acc = 0.0;
+    for (k, &p) in probs.iter().enumerate() {
+        acc += p;
+        if u < acc {
+            return k;
+        }
+    }
+    // Rounding: take the last outcome with non-zero probability.
+    probs.iter().rposition(|&p| p > 0.0).unwrap_or(0)
+}
+
+fn pauli_bits(t: Target) -> (bool, bool) {
+    (
+        t.0 & crate::circuit::TARGET_PAULI_X_BIT != 0,
+        t.0 & crate::circuit::TARGET_PAULI_Z_BIT != 0,
+    )
+}
+
+/// Splits the targets of MPP/SPP (by `*`) or MXX/MYY/MZZ (by pairs) into Pauli products.
+fn pauli_products(gate: Gate, targets: &[Target]) -> Vec<Vec<Target>> {
+    let pauli = match gate {
+        Gate::Mxx => Some((true, false)),
+        Gate::Myy => Some((true, true)),
+        Gate::Mzz => Some((false, true)),
+        _ => None,
+    };
+    if let Some((x, z)) = pauli {
+        return targets
+            .chunks(2)
+            .map(|p| p.iter().map(|t| Target::pauli(t.value(), x, z)).collect())
+            .collect();
+    }
+    let mut products: Vec<Vec<Target>> = Vec::new();
+    let mut joined = false;
+    for &t in targets {
+        if t.is_combiner() {
+            joined = true;
+        } else if joined {
+            products.last_mut().unwrap().push(t);
+            joined = false;
+        } else {
+            products.push(vec![t]);
+        }
+    }
+    products
+}
+
+/// Detection events and observable flips of many shots.
+///
+/// Stored detector-major: row `d` holds detector `d` for every shot, one bit per shot.
+pub struct DetectorSamples {
+    pub shots: usize,
+    pub num_detectors: usize,
+    pub num_observables: usize,
+    words: usize,
+    dets: Vec<u64>,
+    obs: Vec<u64>,
+}
+
+impl DetectorSamples {
+    pub fn detector(&self, shot: usize, d: usize) -> bool {
+        (self.dets[d * self.words + shot / 64] >> (shot % 64)) & 1 == 1
+    }
+    pub fn observable(&self, shot: usize, k: usize) -> bool {
+        (self.obs[k * self.words + shot / 64] >> (shot % 64)) & 1 == 1
+    }
+    /// Number of shots in which detector `d` fired.
+    pub fn detector_count(&self, d: usize) -> u64 {
+        self.dets[d * self.words..(d + 1) * self.words]
+            .iter()
+            .map(|w| w.count_ones() as u64)
+            .sum()
+    }
+    /// Number of shots in which the XOR of the given detectors and observables is 1.
+    pub fn parity_count(&self, detectors: &[usize], observables: &[usize]) -> u64 {
+        let mut acc = vec![0u64; self.words];
+        let rows = detectors
+            .iter()
+            .map(|&d| &self.dets[d * self.words..(d + 1) * self.words])
+            .chain(
+                observables
+                    .iter()
+                    .map(|&k| &self.obs[k * self.words..(k + 1) * self.words]),
+            );
+        for row in rows {
+            acc.iter_mut().zip(row).for_each(|(a, r)| *a ^= r);
+        }
+        acc.iter().map(|w| w.count_ones() as u64).sum()
+    }
+    pub fn observable_count(&self, k: usize) -> u64 {
+        self.obs[k * self.words..(k + 1) * self.words]
+            .iter()
+            .map(|w| w.count_ones() as u64)
+            .sum()
+    }
+}
+
+/// Samples detection events and observable flips.
+///
+/// Shots run in batches of [`BATCH_SHOTS`]; batch `b` uses the random stream
+/// `(seed, b)`, so results depend only on `seed` and `shots`.
+pub fn sample_detectors(
+    circuit: &Circuit,
+    shots: usize,
+    seed: u64,
+) -> Result<DetectorSamples, String> {
+    let s = circuit.stats();
+    let (nd, no) = (s.num_detectors as usize, s.num_observables as usize);
+    let words = shots.div_ceil(64);
+    let mut out = DetectorSamples {
+        shots,
+        num_detectors: nd,
+        num_observables: no,
+        words,
+        dets: vec![0; nd * words],
+        obs: vec![0; no * words],
+    };
+    for (b, start) in (0..shots).step_by(BATCH_SHOTS).enumerate() {
+        let n = BATCH_SHOTS.min(shots - start);
+        let mut sim = FrameSim::for_circuit(circuit, n, Rng::stream(seed, b as u64));
+        sim.run(circuit)?;
+        let (bw, w0) = (n.div_ceil(64), start / 64);
+        // Clear the unused bits of the last word, then copy the batch into place.
+        let tail = if n.is_multiple_of(64) {
+            u64::MAX
+        } else {
+            (1u64 << (n % 64)) - 1
+        };
+        for d in 0..nd {
+            for w in 0..bw {
+                let mask = if w + 1 == bw { tail } else { u64::MAX };
+                out.dets[d * words + w0 + w] = sim.dets[d * bw + w] & mask;
+            }
+        }
+        for k in 0..no {
+            for w in 0..bw {
+                let mask = if w + 1 == bw { tail } else { u64::MAX };
+                out.obs[k * words + w0 + w] = sim.obs[k * bw + w] & mask;
+            }
+        }
+    }
+    Ok(out)
+}

@@ -1,4 +1,4 @@
-use crate::{QuantumCircuit, Gate};
+use crate::{Gate, QuantumCircuit};
 
 pub struct CircuitOptimizer;
 
@@ -6,9 +6,9 @@ impl CircuitOptimizer {
     /// Run peephole optimization until convergence (no more cancellations possible).
     pub fn optimize(circuit: &mut QuantumCircuit) {
         loop {
-            let before = circuit.instructions.len();
+            let before = count_gates(&circuit.instructions);
             circuit.instructions = Self::run_pass(&circuit.instructions);
-            if circuit.instructions.len() == before {
+            if count_gates(&circuit.instructions) == before {
                 break;
             }
         }
@@ -33,7 +33,10 @@ impl CircuitOptimizer {
 
             // Recurse into If blocks
             match &instructions[i] {
-                Gate::If { condition, then_branch } => {
+                Gate::If {
+                    condition,
+                    then_branch,
+                } => {
                     out.push(Gate::If {
                         condition: *condition,
                         then_branch: Self::run_pass(then_branch),
@@ -48,20 +51,31 @@ impl CircuitOptimizer {
 
     fn are_inverse(g1: &Gate, g2: &Gate) -> bool {
         match (g1, g2) {
-            (Gate::H(q1),   Gate::H(q2))   => q1 == q2,
-            (Gate::X(q1),   Gate::X(q2))   => q1 == q2,
-            (Gate::Y(q1),   Gate::Y(q2))   => q1 == q2,
-            (Gate::Z(q1),   Gate::Z(q2))   => q1 == q2,
+            (Gate::H(q1), Gate::H(q2)) => q1 == q2,
+            (Gate::X(q1), Gate::X(q2)) => q1 == q2,
+            (Gate::Y(q1), Gate::Y(q2)) => q1 == q2,
+            (Gate::Z(q1), Gate::Z(q2)) => q1 == q2,
             (Gate::CX(c1, t1), Gate::CX(c2, t2)) => c1 == c2 && t1 == t2,
             (Gate::CZ(c1, t1), Gate::CZ(c2, t2)) => c1 == c2 && t1 == t2,
-            (Gate::S(q1),   Gate::Sdg(q2)) => q1 == q2,
-            (Gate::Sdg(q1), Gate::S(q2))   => q1 == q2,
-            (Gate::T(q1),   Gate::Tdg(q2)) => q1 == q2,
-            (Gate::Tdg(q1), Gate::T(q2))   => q1 == q2,
+            (Gate::S(q1), Gate::Sdg(q2)) => q1 == q2,
+            (Gate::Sdg(q1), Gate::S(q2)) => q1 == q2,
+            (Gate::T(q1), Gate::Tdg(q2)) => q1 == q2,
+            (Gate::Tdg(q1), Gate::T(q2)) => q1 == q2,
             (Gate::SWAP(a1, b1), Gate::SWAP(a2, b2)) => a1 == a2 && b1 == b2,
             _ => false,
         }
     }
+}
+
+/// Number of gates, counting the bodies of `if` blocks too.
+fn count_gates(gates: &[Gate]) -> usize {
+    gates
+        .iter()
+        .map(|g| match g {
+            Gate::If { then_branch, .. } => 1 + count_gates(then_branch),
+            _ => 1,
+        })
+        .sum()
 }
 
 // ─── Unit Tests ───────────────────────────────────────────────────────────
@@ -71,8 +85,23 @@ mod tests {
     use super::*;
     use crate::QuantumCircuit;
 
-    fn gate_names(qc: &QuantumCircuit) -> Vec<String> {
-        qc.instructions.iter().map(|g| format!("{:?}", g)).collect()
+    /// Cancellations inside an `if` body must also run until convergence.
+    #[test]
+    fn test_if_body_optimized_to_convergence() {
+        let mut inner = QuantumCircuit::new();
+        inner.h(0);
+        inner.x(0);
+        inner.x(0);
+        inner.h(0);
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 1);
+        qc.add_classical_register("c", 1);
+        qc.if_true(0, inner);
+        CircuitOptimizer::optimize(&mut qc);
+        match &qc.instructions[..] {
+            [Gate::If { then_branch, .. }] => assert!(then_branch.is_empty(), "{then_branch:?}"),
+            other => panic!("unexpected: {other:?}"),
+        }
     }
 
     /// X·X = I — adjacent pair cancels
@@ -162,7 +191,10 @@ mod tests {
         qc.x(0);
         qc.h(0);
         CircuitOptimizer::optimize(&mut qc);
-        assert!(qc.instructions.is_empty(), "H·X·X·H should converge to identity");
+        assert!(
+            qc.instructions.is_empty(),
+            "H·X·X·H should converge to identity"
+        );
     }
 
     /// Barrier blocks cancellation of gates on either side
@@ -175,7 +207,11 @@ mod tests {
         qc.x(0);
         CircuitOptimizer::optimize(&mut qc);
         // Barrier is between them, so they cannot cancel
-        assert_eq!(qc.instructions.len(), 3, "Barrier should prevent cancellation");
+        assert_eq!(
+            qc.instructions.len(),
+            3,
+            "Barrier should prevent cancellation"
+        );
     }
 
     /// SWAP·SWAP = I

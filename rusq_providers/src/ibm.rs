@@ -1,181 +1,143 @@
-//! IBM Quantum provider — targets the Qiskit Runtime REST API v2.
+//! IBM Quantum provider — the IBM Quantum Platform REST API on IBM Cloud
+//! (`quantum.cloud.ibm.com`, the platform that replaced IBM Quantum Classic in July 2025).
 //!
-//! ## Authentication
-//! Set your IBM Quantum API token at construction time via
-//! [`IbmQuantumProvider::new`] or the builder methods. Tokens can be
-//! obtained from <https://quantum.ibm.com/> → "Manage account" → "API token".
+//! ## Credentials
+//! You need an **IBM Cloud API key** and the **CRN of your Qiskit Runtime instance**
+//! (both shown on <https://quantum.cloud.ibm.com/>).
+//! The API key is exchanged for a short-lived IAM bearer token, which is cached
+//! and refreshed shortly before it expires.
 //!
-//! ## API version
-//! This implementation targets:
-//! - Auth:    `POST https://auth.quantum-computing.ibm.com/api/users/loginWithToken`
-//! - Runtime: `https://us-east.quantum-computing.ibm.com/v2/`
+//! ## Circuits must match the device
+//! IBM hardware rejects circuits that are not written in the device's native
+//! gate set and connectivity ("ISA circuits"). Rusq does not yet translate to
+//! native gates, so for now submit circuits that already use them, e.g. after
+//! routing with `rusq_transpile` and using only gates the backend supports.
+//!
+//! ## Not yet verified against a live account
+//! Endpoints, headers, the job body and status values follow IBM's REST API
+//! reference. The results format (hex `samples` per classical register) and
+//! the use of `options.default_shots` still need confirming with a real job.
 //!
 //! ## Example
 //! ```no_run
 //! use rusq_providers::{IbmQuantumProvider, QuantumProvider};
 //! use rusq_core::QuantumCircuit;
 //!
-//! let provider = IbmQuantumProvider::new("MY_API_TOKEN", "ibm_brisbane");
+//! let provider = IbmQuantumProvider::new("MY_API_KEY", "crn:v1:bluemix:...", "ibm_torino");
 //!
 //! let mut qc = QuantumCircuit::new();
-//! let q = qc.add_register("q", 1);
-//! let c = qc.add_classical_register("c", 1);
-//! qc.h(q);
-//! qc.measure(q, c);
+//! qc.add_register("q", 1);
+//! qc.x(0);
+//! qc.measure_all();
 //!
 //! let result = provider.run(&qc, 1024).unwrap();
 //! println!("{:?}", result.counts);
 //! ```
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use rusq_core::QuantumCircuit;
 use rusq_qasm::{OpenQasm3Generator, QuantumBackend};
 use rusq_sim::SimulationResult;
 
-use crate::{JobId, JobStatus, ProviderError, QuantumProvider};
+use crate::{JobId, JobStatus, ProviderError, QuantumProvider, hex_to_bits};
 
 // ─── API Constants ────────────────────────────────────────────────────────
 
-const AUTH_URL: &str = "https://auth.quantum-computing.ibm.com/api/users/loginWithToken";
-const RUNTIME_BASE: &str = "https://us-east.quantum-computing.ibm.com/v2";
+const IAM_URL: &str = "https://iam.cloud.ibm.com/identity/token";
+const API_BASE: &str = "https://quantum.cloud.ibm.com/api/v1";
+/// Value of the required `IBM-API-Version` header (a date, per IBM's API reference).
+const API_VERSION: &str = "2026-04-15";
 
 const DEFAULT_POLL_INTERVAL_SECS: u64 = 5;
 const DEFAULT_MAX_POLLS: usize = 120; // 10 minutes max
+/// Refresh the IAM token this long before it expires.
+const TOKEN_MARGIN: Duration = Duration::from_secs(60);
 
-// ─── Request / Response DTOs ─────────────────────────────────────────────
+// ─── Response DTOs ────────────────────────────────────────────────────────
 
-#[derive(Serialize)]
-struct LoginRequest<'a> {
-    #[serde(rename = "apiToken")]
-    api_token: &'a str,
+#[derive(Deserialize)]
+struct IamTokenResponse {
+    access_token: String,
+    expires_in: u64,
 }
 
 #[derive(Deserialize)]
-struct LoginResponse {
-    id: String, // session access token
-}
-
-#[derive(Serialize)]
-struct JobSubmitRequest<'a> {
-    program_id: &'a str,
-    backend: &'a str,
-    hub: &'a str,
-    group: &'a str,
-    project: &'a str,
-    params: SamplerParams,
-}
-
-#[derive(Serialize)]
-struct SamplerParams {
-    /// List of (circuit_qasm, shots) tuples — one per pub.
-    pubs: Vec<(String, usize)>,
-}
-
-#[derive(Deserialize)]
-struct JobSubmitResponse {
+struct JobCreated {
     id: String,
 }
 
 #[derive(Deserialize)]
-struct JobStatusResponse {
-    state: JobStateDto,
+struct JobDetails {
+    status: String,
     #[serde(default)]
-    #[allow(dead_code)]
-    reason_code: Option<u32>,
+    state: Option<JobState>,
+}
+
+#[derive(Deserialize)]
+struct JobState {
     #[serde(default)]
     reason: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct JobStateDto {
-    status: String, // "Queued", "Running", "Done", "Error", "Cancelled"
-}
-
-#[derive(Deserialize)]
-struct JobResultsResponse {
+struct JobResults {
     results: Vec<PubResult>,
 }
 
 #[derive(Deserialize)]
 struct PubResult {
-    data: PubData,
-    metadata: PubMetadata,
-}
-
-#[derive(Deserialize)]
-struct PubData {
-    // Classical register name → bit array info
-    // IBM may return different register names; we take the first one found.
-    #[serde(flatten)]
-    registers: HashMap<String, RegisterData>,
+    /// Classical register name → samples
+    data: HashMap<String, RegisterData>,
 }
 
 #[derive(Deserialize)]
 struct RegisterData {
-    /// Per-shot results as hex strings, e.g. ["0x0", "0x3", "0x0", ...]
-    #[serde(default)]
+    /// One hex string per shot, e.g. ["0x0", "0x3", ...]
     samples: Vec<String>,
-    /// Number of classical bits in this register
-    #[serde(default)]
     num_bits: usize,
-}
-
-#[derive(Deserialize)]
-struct PubMetadata {
-    #[serde(default)]
-    shots: usize,
 }
 
 // ─── IbmQuantumProvider ───────────────────────────────────────────────────
 
-/// IBM Quantum cloud backend via the Qiskit Runtime REST API.
+/// IBM Quantum hardware via the IBM Quantum Platform REST API (Sampler V2).
 ///
 /// Converts circuits to OpenQASM 3.0, submits them to the Sampler primitive,
-/// polls for completion, and parses the histogram results.
+/// polls until the job finishes, and converts the samples to Rusq bit strings.
 pub struct IbmQuantumProvider {
-    api_token: String,
+    api_key: String,
+    instance_crn: String,
     backend: String,
-    hub: String,
-    group: String,
-    project: String,
     poll_interval: Duration,
     max_polls: usize,
     client: reqwest::blocking::Client,
+    /// Cached IAM bearer token and the moment it expires.
+    token: Mutex<Option<(String, Instant)>>,
 }
 
 impl IbmQuantumProvider {
-    /// Create a provider targeting `backend` (e.g. `"ibm_brisbane"`).
-    ///
-    /// Uses the default IBM Quantum open-access hub/group/project.
-    pub fn new(api_token: impl Into<String>, backend: impl Into<String>) -> Self {
-        Self {
-            api_token:     api_token.into(),
-            backend:       backend.into(),
-            hub:           "ibm-q".into(),
-            group:         "open".into(),
-            project:       "main".into(),
-            poll_interval: Duration::from_secs(DEFAULT_POLL_INTERVAL_SECS),
-            max_polls:     DEFAULT_MAX_POLLS,
-            client:        reqwest::blocking::Client::new(),
-        }
-    }
-
-    /// Override the hub / group / project (for premium accounts).
-    pub fn with_instance(
-        mut self,
-        hub: impl Into<String>,
-        group: impl Into<String>,
-        project: impl Into<String>,
+    /// Create a provider for `backend` (e.g. `"ibm_torino"`) on the Qiskit Runtime
+    /// instance identified by `instance_crn`, authenticating with an IBM Cloud API key.
+    pub fn new(
+        api_key: impl Into<String>,
+        instance_crn: impl Into<String>,
+        backend: impl Into<String>,
     ) -> Self {
-        self.hub     = hub.into();
-        self.group   = group.into();
-        self.project = project.into();
-        self
+        Self {
+            api_key: api_key.into(),
+            instance_crn: instance_crn.into(),
+            backend: backend.into(),
+            poll_interval: Duration::from_secs(DEFAULT_POLL_INTERVAL_SECS),
+            max_polls: DEFAULT_MAX_POLLS,
+            client: reqwest::blocking::Client::new(),
+            token: Mutex::new(None),
+        }
     }
 
     /// Override the job polling interval.
@@ -192,139 +154,158 @@ impl IbmQuantumProvider {
 
     // ── Internal ─────────────────────────────────────────────────────────
 
-    /// Exchange the IBM API token for a short-lived session access token.
-    fn access_token(&self) -> Result<String, ProviderError> {
-        let resp: LoginResponse = self.client
-            .post(AUTH_URL)
-            .json(&LoginRequest { api_token: &self.api_token })
-            .send()
-            .map_err(ProviderError::Http)?
-            .error_for_status()
-            .map_err(|e| ProviderError::Auth(e.to_string()))?
-            .json()
-            .map_err(ProviderError::Http)?;
-        Ok(resp.id)
-    }
-
-    fn jobs_url(&self) -> String {
-        format!("{}/jobs", RUNTIME_BASE)
-    }
-
-    fn job_url(&self, job_id: &str) -> String {
-        format!("{}/jobs/{}", RUNTIME_BASE, job_id)
-    }
-
-    fn results_url(&self, job_id: &str) -> String {
-        format!("{}/jobs/{}/results", RUNTIME_BASE, job_id)
-    }
-
-    fn parse_job_results(
-        &self,
-        raw: JobResultsResponse,
-        shots: usize,
-    ) -> Result<SimulationResult, ProviderError> {
-        let pub_result = raw.results.into_iter().next()
-            .ok_or_else(|| ProviderError::JobFailed("no result pubs returned".into()))?;
-
-        // Take the first classical register we find
-        let reg = pub_result.data.registers.into_values().next()
-            .ok_or_else(|| ProviderError::JobFailed("no classical registers in result".into()))?;
-
-        let num_bits = if reg.num_bits > 0 { reg.num_bits } else {
-            // Infer from the widest sample
-            reg.samples.iter()
-                .map(|s| {
-                    let v = usize::from_str_radix(s.trim_start_matches("0x"), 16).unwrap_or(0);
-                    if v == 0 { 1 } else { (usize::BITS - v.leading_zeros()) as usize }
-                })
-                .max()
-                .unwrap_or(1)
-        };
-
-        // Tally shot samples into a count map
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        for sample in &reg.samples {
-            let val = usize::from_str_radix(sample.trim_start_matches("0x"), 16).unwrap_or(0);
-            let bits = format!("{:0>width$b}", val, width = num_bits);
-            *counts.entry(bits).or_insert(0) += 1;
+    /// A valid IAM bearer token, fetching a new one only when needed.
+    fn bearer_token(&self) -> Result<String, ProviderError> {
+        let mut cached = self.token.lock().unwrap();
+        if let Some((token, expires)) = cached.as_ref()
+            && Instant::now() + TOKEN_MARGIN < *expires
+        {
+            return Ok(token.clone());
         }
 
-        let actual_shots = if pub_result.metadata.shots > 0 {
-            pub_result.metadata.shots
-        } else {
-            shots
-        };
+        let resp: IamTokenResponse = self
+            .client
+            .post(IAM_URL)
+            .form(&[
+                ("grant_type", "urn:ibm:params:oauth:grant-type:apikey"),
+                ("apikey", self.api_key.as_str()),
+            ])
+            .send()?
+            .error_for_status()
+            .map_err(|e| ProviderError::Auth(e.to_string()))?
+            .json()?;
 
-        Ok(SimulationResult { counts, shots: actual_shots, num_bits })
+        let expires = Instant::now() + Duration::from_secs(resp.expires_in);
+        *cached = Some((resp.access_token.clone(), expires));
+        Ok(resp.access_token)
     }
+
+    /// GET or POST to the runtime API with all required headers.
+    fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::blocking::RequestBuilder, ProviderError> {
+        Ok(self
+            .client
+            .request(method, format!("{API_BASE}{path}"))
+            .bearer_auth(self.bearer_token()?)
+            .header("Service-CRN", &self.instance_crn)
+            .header("IBM-API-Version", API_VERSION)
+            .header("Accept", "application/json"))
+    }
+
+    /// JSON body for a Sampler V2 job running `circuit` for `shots` shots.
+    ///
+    /// All classical registers are merged into one register `c`, so IBM returns
+    /// every bit of the circuit in a single, correctly ordered sample.
+    fn job_body(&self, circuit: &QuantumCircuit, shots: usize) -> Result<Value, ProviderError> {
+        let mut flat = circuit.clone();
+        flat.classical_registers.clear();
+        let qasm = OpenQasm3Generator
+            .generate(&flat)
+            .map_err(ProviderError::Compilation)?;
+
+        Ok(json!({
+            "program_id": "sampler",
+            "backend": self.backend,
+            "params": {
+                "pubs": [[qasm]],
+                "options": { "default_shots": shots },
+                "version": 2
+            }
+        }))
+    }
+}
+
+/// Map IBM's job `status` string to a [`JobStatus`].
+fn parse_status(details: JobDetails) -> JobStatus {
+    match details.status.as_str() {
+        "Queued" => JobStatus::Queued,
+        "Running" => JobStatus::Running,
+        "Completed" => JobStatus::Completed,
+        s if s.starts_with("Cancelled") => JobStatus::Cancelled,
+        other => JobStatus::Failed(
+            details
+                .state
+                .and_then(|st| st.reason)
+                .unwrap_or_else(|| other.to_string()),
+        ),
+    }
+}
+
+/// Convert IBM Sampler results (single merged register `c`) into counts.
+fn parse_results(raw: JobResults) -> Result<SimulationResult, ProviderError> {
+    let mut pub_result = raw
+        .results
+        .into_iter()
+        .next()
+        .ok_or_else(|| ProviderError::JobFailed("no results returned".into()))?;
+
+    let reg = match pub_result.data.remove("c") {
+        Some(reg) => reg,
+        None if pub_result.data.len() == 1 => pub_result.data.into_values().next().unwrap(),
+        None => {
+            let mut names: Vec<_> = pub_result.data.keys().cloned().collect();
+            names.sort();
+            return Err(ProviderError::JobFailed(format!(
+                "expected one classical register `c`, got {names:?}"
+            )));
+        }
+    };
+
+    let mut counts = HashMap::new();
+    for sample in &reg.samples {
+        let bits = hex_to_bits(sample, reg.num_bits)
+            .ok_or_else(|| ProviderError::JobFailed(format!("bad sample {sample:?}")))?;
+        *counts.entry(bits).or_insert(0) += 1;
+    }
+
+    Ok(SimulationResult {
+        counts,
+        shots: reg.samples.len(),
+        num_bits: reg.num_bits,
+    })
 }
 
 impl QuantumProvider for IbmQuantumProvider {
     fn submit(&self, circuit: &QuantumCircuit, shots: usize) -> Result<JobId, ProviderError> {
-        let qasm = OpenQasm3Generator
-            .generate(circuit)
-            .map_err(|e| ProviderError::Compilation(e))?;
-
-        let token = self.access_token()?;
-
-        let body = JobSubmitRequest {
-            program_id: "sampler",
-            backend:    &self.backend,
-            hub:        &self.hub,
-            group:      &self.group,
-            project:    &self.project,
-            params:     SamplerParams { pubs: vec![(qasm, shots)] },
-        };
-
-        let resp: JobSubmitResponse = self.client
-            .post(&self.jobs_url())
-            .bearer_auth(&token)
+        let body = self.job_body(circuit, shots)?;
+        let created: JobCreated = self
+            .request(reqwest::Method::POST, "/jobs")?
             .json(&body)
-            .send()
-            .map_err(ProviderError::Http)?
+            .send()?
             .error_for_status()
             .map_err(|e| ProviderError::Submission(e.to_string()))?
-            .json()
-            .map_err(ProviderError::Http)?;
-
-        Ok(JobId(resp.id))
+            .json()?;
+        Ok(JobId(created.id))
     }
 
     fn status(&self, job_id: &JobId) -> Result<JobStatus, ProviderError> {
-        let token = self.access_token()?;
-
-        let resp: JobStatusResponse = self.client
-            .get(&self.job_url(&job_id.0))
-            .bearer_auth(&token)
-            .send()
-            .map_err(ProviderError::Http)?
-            .error_for_status()
-            .map_err(|e| ProviderError::Http(e))?
-            .json()
-            .map_err(ProviderError::Http)?;
-
-        let status = match resp.state.status.as_str() {
-            "Queued"                  => JobStatus::Queued,
-            "Running"                 => JobStatus::Running,
-            "Done" | "Completed"      => JobStatus::Completed,
-            "Cancelled" | "Canceled"  => JobStatus::Cancelled,
-            other => {
-                let msg = resp.reason.unwrap_or_else(|| other.to_string());
-                JobStatus::Failed(msg)
-            }
-        };
-
-        Ok(status)
+        let details: JobDetails = self
+            .request(reqwest::Method::GET, &format!("/jobs/{}", job_id.0))?
+            .send()?
+            .error_for_status()?
+            .json()?;
+        Ok(parse_status(details))
     }
 
-    /// Poll until the job is done (or times out) then download and parse results.
+    /// Poll until the job is done (or times out), then download and parse results.
     fn result(&self, job_id: &JobId) -> Result<SimulationResult, ProviderError> {
         for attempt in 0..self.max_polls {
-            let st = self.status(job_id)?;
-            match st {
-                JobStatus::Completed => break,
+            match self.status(job_id)? {
+                JobStatus::Completed => {
+                    let raw: JobResults = self
+                        .request(reqwest::Method::GET, &format!("/jobs/{}/results", job_id.0))?
+                        .send()?
+                        .error_for_status()?
+                        .json()?;
+                    return parse_results(raw);
+                }
                 JobStatus::Failed(msg) => return Err(ProviderError::JobFailed(msg)),
-                JobStatus::Cancelled => return Err(ProviderError::JobFailed("job cancelled".into())),
+                JobStatus::Cancelled => {
+                    return Err(ProviderError::JobFailed("job cancelled".into()));
+                }
                 JobStatus::Queued | JobStatus::Running => {
                     if attempt + 1 < self.max_polls {
                         thread::sleep(self.poll_interval);
@@ -332,24 +313,7 @@ impl QuantumProvider for IbmQuantumProvider {
                 }
             }
         }
-
-        // Verify it really completed (handles the case where we exhausted polls)
-        if !matches!(self.status(job_id)?, JobStatus::Completed) {
-            return Err(ProviderError::Timeout(job_id.to_string()));
-        }
-
-        let token = self.access_token()?;
-        let raw: JobResultsResponse = self.client
-            .get(&self.results_url(&job_id.0))
-            .bearer_auth(&token)
-            .send()
-            .map_err(ProviderError::Http)?
-            .error_for_status()
-            .map_err(|e| ProviderError::Http(e))?
-            .json()
-            .map_err(ProviderError::Http)?;
-
-        self.parse_job_results(raw, 0)
+        Err(ProviderError::Timeout(job_id.to_string()))
     }
 }
 
@@ -359,46 +323,98 @@ impl QuantumProvider for IbmQuantumProvider {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_parse_hex_samples() {
-        // Simulate IBM result parsing directly
-        let raw = JobResultsResponse {
-            results: vec![PubResult {
-                data: PubData {
-                    registers: {
-                        let mut m = HashMap::new();
-                        m.insert("c".to_string(), RegisterData {
-                            samples: vec!["0x0".into(), "0x3".into(), "0x0".into(), "0x3".into()],
-                            num_bits: 2,
-                        });
-                        m
-                    },
-                },
-                metadata: PubMetadata { shots: 4 },
-            }],
-        };
-        let provider = IbmQuantumProvider::new("token", "ibm_test");
-        let result = provider.parse_job_results(raw, 4).unwrap();
-        assert_eq!(result.counts.get("00"), Some(&2));
-        assert_eq!(result.counts.get("11"), Some(&2));
-        assert_eq!(result.shots, 4);
-        assert_eq!(result.num_bits, 2);
+    fn results(json: Value) -> JobResults {
+        serde_json::from_value(json).unwrap()
     }
 
     #[test]
-    fn test_parse_empty_results_error() {
-        let raw = JobResultsResponse { results: vec![] };
-        let provider = IbmQuantumProvider::new("token", "ibm_test");
-        assert!(provider.parse_job_results(raw, 0).is_err());
+    fn test_parse_results_uses_rusq_bit_order() {
+        // c[0] = 1, c[1] = 0  →  hex 0x1  →  Rusq "10"
+        let raw = results(json!({
+            "results": [{ "data": { "c": {
+                "samples": ["0x1", "0x1", "0x0", "0x3"],
+                "num_bits": 2
+            }}}]
+        }));
+        let r = parse_results(raw).unwrap();
+        assert_eq!(r.counts.get("10"), Some(&2));
+        assert_eq!(r.counts.get("00"), Some(&1));
+        assert_eq!(r.counts.get("11"), Some(&1));
+        assert_eq!(r.shots, 4);
+    }
+
+    #[test]
+    fn test_parse_results_rejects_ambiguous_registers() {
+        let raw = results(json!({
+            "results": [{ "data": {
+                "syndrome": { "samples": ["0x0"], "num_bits": 2 },
+                "result":   { "samples": ["0x1"], "num_bits": 3 }
+            }}]
+        }));
+        assert!(parse_results(raw).is_err());
+    }
+
+    #[test]
+    fn test_parse_results_errors() {
+        assert!(parse_results(results(json!({ "results": [] }))).is_err());
+        let bad = results(json!({
+            "results": [{ "data": { "c": { "samples": ["0xZZ"], "num_bits": 1 }}}]
+        }));
+        assert!(parse_results(bad).is_err());
+    }
+
+    #[test]
+    fn test_parse_status() {
+        let st = |s: &str| parse_status(serde_json::from_value(json!({ "status": s })).unwrap());
+        assert_eq!(st("Queued"), JobStatus::Queued);
+        assert_eq!(st("Running"), JobStatus::Running);
+        assert_eq!(st("Completed"), JobStatus::Completed);
+        assert_eq!(st("Cancelled"), JobStatus::Cancelled);
+        assert_eq!(st("Cancelled - Ran too long"), JobStatus::Cancelled);
+        let failed: JobDetails = serde_json::from_value(
+            json!({ "status": "Failed", "state": { "status": "Failed", "reason": "boom" } }),
+        )
+        .unwrap();
+        assert_eq!(parse_status(failed), JobStatus::Failed("boom".into()));
+    }
+
+    /// Several classical registers are merged into a single `c` register in the QASM.
+    #[test]
+    fn test_job_body_merges_classical_registers() {
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 2);
+        let syn = qc.add_classical_register("syndrome", 1);
+        let res = qc.add_classical_register("result", 2);
+        qc.measure(0, syn);
+        qc.measure(1, res + 1);
+
+        let provider = IbmQuantumProvider::new("key", "crn:test", "ibm_test");
+        let body = provider.job_body(&qc, 512).unwrap();
+        let qasm = body["params"]["pubs"][0][0].as_str().unwrap();
+        assert!(qasm.contains("bit[3] c;"), "{qasm}");
+        assert!(qasm.contains("c[2] = measure q[1];"), "{qasm}");
+        assert!(!qasm.contains("syndrome"), "{qasm}");
+        assert_eq!(body["params"]["version"], 2);
+        assert_eq!(body["params"]["options"]["default_shots"], 512);
+        assert_eq!(body["program_id"], "sampler");
+        assert_eq!(body["backend"], "ibm_test");
+    }
+
+    #[test]
+    fn test_job_body_rejects_invalid_circuit() {
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 1);
+        qc.x(4);
+        let provider = IbmQuantumProvider::new("key", "crn:test", "ibm_test");
+        assert!(provider.job_body(&qc, 1).is_err());
     }
 
     #[test]
     fn test_provider_builder() {
-        let p = IbmQuantumProvider::new("tok", "ibm_brisbane")
-            .with_instance("my-hub", "my-group", "my-project")
+        let p = IbmQuantumProvider::new("key", "crn:test", "ibm_torino")
             .with_poll_interval(2)
             .with_max_polls(30);
-        assert_eq!(p.hub, "my-hub");
+        assert_eq!(p.instance_crn, "crn:test");
         assert_eq!(p.max_polls, 30);
         assert_eq!(p.poll_interval, Duration::from_secs(2));
     }
