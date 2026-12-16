@@ -2,7 +2,7 @@
 
 The same Stim samples go to both. ldpc: `detector_error_model_to_check_matrices` and
 `BpOsdDecoder.decode` per shot (as its sinter decoder does), decoding time only.
-Rusq: `rusq_decode/examples/decode_bposd.rs` on 1 and 8 threads. Both: min-sum,
+Rusq: `rusq_decode/examples/decode_b8.rs` on 1 and 8 threads. Both: min-sum,
 scaling 0.625, parallel schedule, max_iter 30, OSD-CS order 4.
 
 Run from the repo root:  .venv/bin/python -I benchmarks/bposd/compare.py
@@ -38,7 +38,7 @@ def bb(code, rounds, p):
 
 def main():
     subprocess.run(["cargo", "build", "--release", "-q", "-p", "rusq_stab", "--example", "gen_circuit",
-                    "-p", "rusq_decode", "--example", "decode_bposd"], cwd=ROOT, check=True)
+                    "-p", "rusq_decode", "--example", "decode_b8"], cwd=ROOT, check=True)
     cases = [
         ("color d=3 r=3 p=0.004", color(3, 3, 0.004), 100_000),
         ("color d=5 r=5 p=0.003", color(5, 5, 0.003), 10_000),
@@ -69,8 +69,8 @@ def main():
             times = {}
             for threads in [1, 8]:
                 out = json.loads(subprocess.run(
-                    [os.path.join(EX, "decode_bposd"), paths["c.stim"], paths["d.b8"], paths["o.b8"], str(shots),
-                     str(threads), str(MAX_ITER), OSD, str(ORDER), paths["p.b8"]],
+                    [os.path.join(EX, "decode_b8"), paths["c.stim"], paths["d.b8"], paths["o.b8"], str(shots),
+                     str(threads), f"bposd:{MAX_ITER}:{OSD}:{ORDER}", paths["p.b8"]],
                     capture_output=True, text=True, check=True).stdout)
                 times[threads] = out["seconds"]
             ours = stim.read_shot_data_file(path=paths["p.b8"], format="b8", num_observables=c.num_observables)

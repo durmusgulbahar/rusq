@@ -190,70 +190,10 @@ impl BpOsd {
     /// of merged errors combined as independent (`ldpc`'s conversion, without its
     /// observable loss; see the module notes). At most 64 observables.
     pub fn from_dem(dem: &Dem, opts: BpOsdOptions) -> Result<BpOsd, String> {
-        let mut ids: HashMap<(Vec<usize>, u64), usize> = HashMap::new();
-        let mut columns: Vec<Vec<usize>> = Vec::new();
-        let mut col_obs: Vec<u64> = Vec::new();
-        let mut priors: Vec<f64> = Vec::new();
-        let (mut shift, mut num_detectors, mut num_observables) = (0u64, 0u64, 0u64);
-        for inst in &dem.instructions {
-            match inst {
-                DemInstruction::Error {
-                    probability: p,
-                    targets,
-                    ..
-                } => {
-                    let mut dets: Vec<usize> = Vec::new();
-                    let mut obs = 0u64;
-                    for &t in targets {
-                        if t == SEPARATOR {
-                            continue;
-                        } else if t & OBSERVABLE_BIT != 0 {
-                            let k = t & !OBSERVABLE_BIT;
-                            if k >= 64 {
-                                return Err(format!("observable {k}: at most 64 are supported"));
-                            }
-                            obs ^= 1 << k;
-                            num_observables = num_observables.max(k + 1);
-                        } else {
-                            dets.push((t + shift) as usize);
-                            num_detectors = num_detectors.max(t + shift + 1);
-                        }
-                    }
-                    // XOR of the parts: detectors appearing an even number of times cancel.
-                    dets.sort_unstable();
-                    let mut xored: Vec<usize> = Vec::new();
-                    for d in dets {
-                        if xored.last() == Some(&d) {
-                            xored.pop();
-                        } else {
-                            xored.push(d);
-                        }
-                    }
-                    let id = *ids.entry((xored.clone(), obs)).or_insert_with(|| {
-                        columns.push(xored);
-                        col_obs.push(obs);
-                        priors.push(0.0);
-                        columns.len() - 1
-                    });
-                    priors[id] = priors[id] * (1.0 - p) + p * (1.0 - priors[id]);
-                }
-                DemInstruction::Detector { target, .. } => {
-                    num_detectors = num_detectors.max(target + shift + 1);
-                }
-                DemInstruction::LogicalObservable { target, .. } => {
-                    num_observables = num_observables.max((target & !OBSERVABLE_BIT) + 1);
-                }
-                DemInstruction::ShiftDetectors { shift: s, .. } => shift += s,
-            }
-        }
-        if num_observables > 64 {
-            return Err(format!(
-                "{num_observables} observables: at most 64 are supported"
-            ));
-        }
-        let mut d = BpOsd::new(num_detectors as usize, &columns, &priors, opts)?;
-        d.col_obs = col_obs;
-        d.num_observables = num_observables as usize;
+        let m = DemMatrices::new(dem)?;
+        let mut d = BpOsd::new(m.num_detectors, &m.columns, &m.priors, opts)?;
+        d.col_obs = m.observables;
+        d.num_observables = m.num_observables;
         Ok(d)
     }
 
@@ -610,6 +550,94 @@ impl BpOsd {
             }
         }
         best
+    }
+}
+
+/// A detector error model as a check matrix: one column per distinct
+/// (detectors, observables) pair, whose prior combines its errors
+/// (p ← p(1−q) + q(1−p)). Errors with the same detectors but different observables stay
+/// apart. Shared by [`BpOsd`] and [`crate::RelayBp`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct DemMatrices {
+    pub num_detectors: usize,
+    pub num_observables: usize,
+    /// The detectors of each column, ascending.
+    pub columns: Vec<Vec<usize>>,
+    /// The observables of each column (bit k = observable k).
+    pub observables: Vec<u64>,
+    pub priors: Vec<f64>,
+}
+
+impl DemMatrices {
+    pub fn new(dem: &Dem) -> Result<DemMatrices, String> {
+        let mut ids: HashMap<(Vec<usize>, u64), usize> = HashMap::new();
+        let mut columns: Vec<Vec<usize>> = Vec::new();
+        let mut observables: Vec<u64> = Vec::new();
+        let mut priors: Vec<f64> = Vec::new();
+        let (mut shift, mut num_detectors, mut num_observables) = (0u64, 0u64, 0u64);
+        for inst in &dem.instructions {
+            match inst {
+                DemInstruction::Error {
+                    probability: p,
+                    targets,
+                    ..
+                } => {
+                    let mut dets: Vec<usize> = Vec::new();
+                    let mut obs = 0u64;
+                    for &t in targets {
+                        if t == SEPARATOR {
+                            continue;
+                        } else if t & OBSERVABLE_BIT != 0 {
+                            let k = t & !OBSERVABLE_BIT;
+                            if k >= 64 {
+                                return Err(format!("observable {k}: at most 64 are supported"));
+                            }
+                            obs ^= 1 << k;
+                            num_observables = num_observables.max(k + 1);
+                        } else {
+                            dets.push((t + shift) as usize);
+                            num_detectors = num_detectors.max(t + shift + 1);
+                        }
+                    }
+                    // XOR of the parts: detectors appearing an even number of times cancel.
+                    dets.sort_unstable();
+                    let mut xored: Vec<usize> = Vec::new();
+                    for d in dets {
+                        if xored.last() == Some(&d) {
+                            xored.pop();
+                        } else {
+                            xored.push(d);
+                        }
+                    }
+                    let id = *ids.entry((xored.clone(), obs)).or_insert_with(|| {
+                        columns.push(xored);
+                        observables.push(obs);
+                        priors.push(0.0);
+                        columns.len() - 1
+                    });
+                    priors[id] = priors[id] * (1.0 - p) + p * (1.0 - priors[id]);
+                }
+                DemInstruction::Detector { target, .. } => {
+                    num_detectors = num_detectors.max(target + shift + 1);
+                }
+                DemInstruction::LogicalObservable { target, .. } => {
+                    num_observables = num_observables.max((target & !OBSERVABLE_BIT) + 1);
+                }
+                DemInstruction::ShiftDetectors { shift: s, .. } => shift += s,
+            }
+        }
+        if num_observables > 64 {
+            return Err(format!(
+                "{num_observables} observables: at most 64 are supported"
+            ));
+        }
+        Ok(DemMatrices {
+            num_detectors: num_detectors as usize,
+            num_observables: num_observables as usize,
+            columns,
+            observables,
+            priors,
+        })
     }
 }
 

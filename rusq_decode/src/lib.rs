@@ -4,6 +4,8 @@
 //!   sparse blossom. Same predictions and weights as PyMatching, bit for bit.
 //! - [`BpOsd`]: belief propagation + ordered-statistics decoding for qLDPC codes and
 //!   hyperedge DEMs, a port of the `ldpc` package.
+//! - [`RelayBp`]: Relay-BP (memory BP ensembles) for qLDPC codes, a port of IBM's
+//!   `relay-bp`.
 //!
 //! A decoder turns the detectors that fired in one shot into a prediction of which
 //! logical observables flipped. See `docs/research/2026-12-16-stim-qiskit-rusq.md`, step 5.
@@ -27,9 +29,11 @@
 
 pub mod bposd;
 pub mod matching;
+pub mod relay;
 
-pub use bposd::{BpMethod, BpOsd, BpOsdOptions, BpSchedule, OsdMethod};
+pub use bposd::{BpMethod, BpOsd, BpOsdOptions, BpSchedule, DemMatrices, OsdMethod};
 pub use matching::{Matching, MergeStrategy};
+pub use relay::{RelayBp, RelayOptions, StoppingCriterion};
 use rusq_stab::{BATCH_SHOTS, Circuit, DetectorSamples, sample_detectors_range};
 
 /// A decoder: detection events of one shot in, predicted observable flips out.
