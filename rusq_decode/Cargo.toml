@@ -1,0 +1,18 @@
+[package]
+name = "rusq_decode"
+description = "QEC decoders for Rusq: a Rust port of PyMatching 2's sparse blossom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+rusq_stab = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+rand = { workspace = true }

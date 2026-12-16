@@ -963,6 +963,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusq_decode"
+version = "0.1.0"
+dependencies = [
+ "rand",
+ "rusq_stab",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rusq_providers"
 version = "0.1.0"
 dependencies = [

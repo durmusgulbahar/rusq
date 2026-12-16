@@ -657,6 +657,43 @@ impl DetectorSamples {
         }
         acc.iter().map(|w| w.count_ones() as u64).sum()
     }
+    /// Calls `f(shot, fired detectors, observable flips)` for every shot, in order.
+    /// Bit `k` of the flips is observable `k`; only the first 64 observables are given.
+    pub fn for_each_shot(&self, f: impl FnMut(usize, &[usize], u64)) {
+        self.for_each_shot_in(0..self.shots, f);
+    }
+
+    /// [`DetectorSamples::for_each_shot`] for the shots in `range`, whose start must be
+    /// a multiple of 64.
+    pub fn for_each_shot_in(
+        &self,
+        range: std::ops::Range<usize>,
+        mut f: impl FnMut(usize, &[usize], u64),
+    ) {
+        assert!(range.start.is_multiple_of(64) && range.end <= self.shots);
+        let mut events: Vec<Vec<usize>> = vec![Vec::new(); 64];
+        for w in range.start / 64..range.end.div_ceil(64) {
+            events.iter_mut().for_each(Vec::clear);
+            for d in 0..self.num_detectors {
+                let mut x = self.dets[d * self.words + w];
+                while x != 0 {
+                    events[x.trailing_zeros() as usize].push(d);
+                    x &= x - 1;
+                }
+            }
+            let mut obs = [0u64; 64];
+            for k in 0..self.num_observables.min(64) {
+                let mut x = self.obs[k * self.words + w];
+                while x != 0 {
+                    obs[x.trailing_zeros() as usize] |= 1 << k;
+                    x &= x - 1;
+                }
+            }
+            for b in 0..64.min(range.end - w * 64) {
+                f(w * 64 + b, &events[b], obs[b]);
+            }
+        }
+    }
     pub fn observable_count(&self, k: usize) -> u64 {
         self.obs[k * self.words..(k + 1) * self.words]
             .iter()

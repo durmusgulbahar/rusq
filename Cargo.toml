@@ -7,6 +7,7 @@ members = [
     "rusq_algorithms",  # QFT, Grover, QAOA and other quantum algorithms
     "rusq_providers",   # Cloud & local hardware backends (IBM Quantum, local sim)
     "rusq_stab",        # Stabilizer / QEC layer: .stim circuits, frame & tableau simulators
+    "rusq_decode",      # QEC decoders: sparse blossom matching (PyMatching 2 port)
     "rusq_cli",         # Demo / integration tests
 ]
 resolver = "2"
@@ -28,6 +29,7 @@ rusq_transpile  = { path = "rusq_transpile", version = "0.1.0" }
 rusq_algorithms = { path = "rusq_algorithms", version = "0.1.0" }
 rusq_providers  = { path = "rusq_providers", version = "0.1.0" }
 rusq_stab       = { path = "rusq_stab", version = "0.1.0" }
+rusq_decode     = { path = "rusq_decode", version = "0.1.0" }
 
 thiserror   = "2"
 ndarray     = "0.15"

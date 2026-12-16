@@ -69,6 +69,8 @@ cargo run --example quickstart
 | [`rusq_transpile`](rusq_transpile) | Layout, routing and optimisation passes |
 | [`rusq_algorithms`](rusq_algorithms) | Ready-made algorithm circuits |
 | [`rusq_providers`](rusq_providers) | Local and cloud (IBM Quantum) execution backends |
+| [`rusq_stab`](rusq_stab) | Stabilizer / QEC layer: Stim-compatible `.stim` circuits, frame and tableau simulators, detector error models |
+| [`rusq_decode`](rusq_decode) | QEC decoders: minimum-weight perfect matching (a Rust port of PyMatching 2's sparse blossom) |
 | [`rusq_cli`](rusq_cli) | Demos and examples (not published) |
 
 The design follows a compiler "hourglass": a user-facing builder API on top,

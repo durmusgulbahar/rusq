@@ -1,0 +1,539 @@
+//! Minimum-weight perfect matching decoder: a Rust port of PyMatching 2 (sparse blossom).
+//!
+//! [`Matching`] is PyMatching's `Matching`/`UserGraph`: a graph built edge by edge or
+//! from a detector error model. Decoding gives the same predictions and weights as
+//! PyMatching 2.4, bit for bit (see `tests/matching.rs`). Weights are discretized the
+//! same way (integers up to 2^24), so ties are broken the same way too.
+//!
+//! Derived from PyMatching (<https://github.com/oscarhiggott/PyMatching>),
+//! Copyright 2022 PyMatching Contributors, licensed under the Apache License 2.0.
+//! Changes: translated from C++ to Rust; pointers replaced by arena indices; the graph
+//! stored in compressed rows; observables added by edge merges are counted.
+//!
+//! Not ported yet: more than 64 observables (PyMatching's search-graph path), correlated
+//! matching (`enable_correlations`), decoding to edges or matched pairs.
+
+mod flooder;
+mod mwpm;
+
+use flooder::{NONE, Solver};
+use rusq_stab::Dem;
+use rusq_stab::dem::{DemInstruction, OBSERVABLE_BIT, SEPARATOR};
+use std::collections::{BTreeSet, HashMap};
+
+/// The largest absolute edge weight (PyMatching's `MAX_USER_EDGE_WEIGHT`).
+pub const MAX_EDGE_WEIGHT: f64 = ((1u32 << 24) - 1) as f64;
+
+/// Node index standing for the virtual boundary.
+const BOUNDARY: usize = usize::MAX;
+
+/// What to do when an edge is added between two nodes that already have one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeStrategy {
+    /// Fail.
+    Disallow,
+    /// Both edges are independent errors: combine weights (and probabilities); keep the
+    /// existing observables.
+    Independent,
+    /// Keep the new edge only if its weight is smaller.
+    SmallestWeight,
+    /// Keep the existing edge.
+    KeepOriginal,
+    /// Keep the new edge.
+    Replace,
+}
+
+#[derive(Clone, Debug)]
+struct UserEdge {
+    u: usize,
+    v: usize,
+    observables: Vec<usize>,
+    weight: f64,
+    probability: f64,
+}
+
+/// Weight of two independent parallel edges with weights `a` and `b`
+/// (log-likelihood ratios), as PyMatching computes it.
+pub fn merge_weights(a: f64, b: f64) -> f64 {
+    let sign = 1f64.copysign(a) * 1f64.copysign(b);
+    let signed_min = sign * a.abs().min(b.abs());
+    signed_min + (1.0 + (-(a + b).abs()).exp()).ln() - (1.0 + (-(a - b).abs()).exp()).ln()
+}
+
+fn valid_probability(p: f64) -> bool {
+    (0.0..=1.0).contains(&p)
+}
+
+/// A matching graph and its decoder.
+#[derive(Clone, Default)]
+pub struct Matching {
+    num_nodes: usize,
+    num_observables: usize,
+    edges: Vec<UserEdge>,
+    index: HashMap<(usize, usize), usize>,
+    boundary: BTreeSet<usize>,
+    ignored_hyperedges: usize,
+    solver: Option<Solver>,
+}
+
+impl Matching {
+    pub fn new() -> Matching {
+        Matching::default()
+    }
+
+    /// The graph of a detector error model, as `pymatching.Matching.from_detector_error_model`
+    /// builds it: an error with one detector is a boundary edge, one with two an edge,
+    /// weight `ln((1-p)/p)`; parallel edges are merged as independent errors. Errors with
+    /// more than two detectors in a part are ignored, as PyMatching does
+    /// ([`Matching::ignored_hyperedges`] counts them): decompose them first.
+    pub fn from_dem(dem: &Dem) -> Result<Matching, String> {
+        let mut m = Matching::new();
+        let (mut num_detectors, mut num_observables, mut shift) = (0u64, 0u64, 0u64);
+        let mut dets = Vec::new();
+        let mut obs = Vec::new();
+        for inst in &dem.instructions {
+            match inst {
+                DemInstruction::Error {
+                    probability: p,
+                    targets,
+                    ..
+                } => {
+                    let p = *p;
+                    for &t in targets {
+                        if t == SEPARATOR {
+                            if p > 0.0 {
+                                m.add_dem_error(p, &dets, &obs)?;
+                                dets.clear();
+                                obs.clear();
+                            }
+                        } else if t & OBSERVABLE_BIT != 0 {
+                            let k = t & !OBSERVABLE_BIT;
+                            num_observables = num_observables.max(k + 1);
+                            obs.push(k as usize);
+                        } else {
+                            num_detectors = num_detectors.max(t + shift + 1);
+                            dets.push((t + shift) as usize);
+                        }
+                    }
+                    if p > 0.0 {
+                        m.add_dem_error(p, &dets, &obs)?;
+                    }
+                    dets.clear();
+                    obs.clear();
+                }
+                DemInstruction::Detector { target, .. } => {
+                    num_detectors = num_detectors.max(target + shift + 1);
+                }
+                DemInstruction::LogicalObservable { target, .. } => {
+                    num_observables = num_observables.max((target & !OBSERVABLE_BIT) + 1);
+                }
+                DemInstruction::ShiftDetectors { shift: s, .. } => shift += s,
+            }
+        }
+        m.num_nodes = m.num_nodes.max(num_detectors as usize);
+        m.num_observables = m.num_observables.max(num_observables as usize);
+        Ok(m)
+    }
+
+    fn add_dem_error(&mut self, p: f64, dets: &[usize], obs: &[usize]) -> Result<(), String> {
+        let w = ((1.0 - p) / p).ln();
+        match dets.len() {
+            1 => self.add_boundary_edge(dets[0], obs, w, Some(p), MergeStrategy::Independent),
+            2 => self.add_edge(
+                dets[0],
+                dets[1],
+                obs,
+                w,
+                Some(p),
+                MergeStrategy::Independent,
+            ),
+            0 => Ok(()),
+            _ => {
+                self.ignored_hyperedges += 1;
+                Ok(())
+            }
+        }
+    }
+
+    /// Adds the edge `(u, v)`. `observables` are the observables it flips; `probability`
+    /// is optional, as in PyMatching. Weights may be negative; above
+    /// [`MAX_EDGE_WEIGHT`] in absolute value the edge is refused (PyMatching warns and skips it).
+    pub fn add_edge(
+        &mut self,
+        u: usize,
+        v: usize,
+        observables: &[usize],
+        weight: f64,
+        probability: Option<f64>,
+        merge: MergeStrategy,
+    ) -> Result<(), String> {
+        self.add(u, v, observables, weight, probability, merge)
+    }
+
+    /// Adds an edge from `u` to the boundary.
+    pub fn add_boundary_edge(
+        &mut self,
+        u: usize,
+        observables: &[usize],
+        weight: f64,
+        probability: Option<f64>,
+        merge: MergeStrategy,
+    ) -> Result<(), String> {
+        self.add(u, BOUNDARY, observables, weight, probability, merge)
+    }
+
+    fn add(
+        &mut self,
+        u: usize,
+        v: usize,
+        observables: &[usize],
+        weight: f64,
+        probability: Option<f64>,
+        merge: MergeStrategy,
+    ) -> Result<(), String> {
+        if weight.abs() > MAX_EDGE_WEIGHT {
+            return Err(format!(
+                "Weight {weight} of edge ({u}, {v}) exceeds maximum edge weight {MAX_EDGE_WEIGHT} \
+                 and has not been added to the matching graph."
+            ));
+        }
+        let p = probability.unwrap_or(-1.0);
+        let top = if v == BOUNDARY { u } else { u.max(v) };
+        self.num_nodes = self.num_nodes.max(top + 1);
+        let key = if v == BOUNDARY {
+            (u, v)
+        } else {
+            (u.min(v), u.max(v))
+        };
+        self.solver = None;
+        let Some(&i) = self.index.get(&key) else {
+            self.index.insert(key, self.edges.len());
+            self.edges.push(UserEdge {
+                u,
+                v,
+                observables: observables.to_vec(),
+                weight,
+                probability: p,
+            });
+            self.count_observables(observables);
+            return Ok(());
+        };
+        let e = &mut self.edges[i];
+        match merge {
+            MergeStrategy::Disallow => Err(format!(
+                "Edge ({}, {}) already exists in the graph. Parallel edges not permitted with the \
+                 provided `disallow` `merge_strategy`. Please provide a different `merge_strategy`.",
+                e.u, e.v
+            )),
+            MergeStrategy::KeepOriginal => Ok(()),
+            MergeStrategy::SmallestWeight if weight >= e.weight => Ok(()),
+            MergeStrategy::SmallestWeight | MergeStrategy::Replace => {
+                e.weight = weight;
+                e.probability = p;
+                e.observables = observables.to_vec();
+                // PyMatching forgets this, and then drops the new observables from
+                // its predictions.
+                self.count_observables(observables);
+                Ok(())
+            }
+            MergeStrategy::Independent => {
+                e.weight = merge_weights(weight, e.weight);
+                e.probability = if valid_probability(e.probability) && valid_probability(p) {
+                    p * (1.0 - e.probability) + e.probability * (1.0 - p)
+                } else {
+                    -1.0
+                };
+                Ok(())
+            }
+        }
+    }
+
+    fn count_observables(&mut self, observables: &[usize]) {
+        if let Some(&k) = observables.iter().max() {
+            self.num_observables = self.num_observables.max(k + 1);
+        }
+    }
+
+    /// Marks nodes as boundary nodes: detection events on them are ignored, and edges
+    /// to them become boundary edges.
+    pub fn set_boundary_nodes(&mut self, nodes: &[usize]) {
+        self.boundary = nodes.iter().copied().collect();
+        if let Some(&max) = self.boundary.iter().next_back() {
+            self.num_nodes = self.num_nodes.max(max + 1);
+        }
+        self.solver = None;
+    }
+
+    pub fn num_nodes(&self) -> usize {
+        self.num_nodes
+    }
+    pub fn num_detectors(&self) -> usize {
+        self.num_nodes - self.boundary.len()
+    }
+    pub fn num_observables(&self) -> usize {
+        self.num_observables
+    }
+    pub fn num_edges(&self) -> usize {
+        self.edges.len()
+    }
+    /// The edge `(u, v)`, or `(u, boundary)` if `v` is `None`: its weight, error
+    /// probability (`None` if not given) and observables.
+    pub fn edge(&self, u: usize, v: Option<usize>) -> Option<(f64, Option<f64>, &[usize])> {
+        let key = v.map_or((u, BOUNDARY), |v| (u.min(v), u.max(v)));
+        let e = &self.edges[*self.index.get(&key)?];
+        let p = valid_probability(e.probability).then_some(e.probability);
+        Some((e.weight, p, &e.observables))
+    }
+
+    /// Error parts with more than two detectors left out by [`Matching::from_dem`].
+    pub fn ignored_hyperedges(&self) -> usize {
+        self.ignored_hyperedges
+    }
+
+    fn is_boundary(&self, n: usize) -> bool {
+        n == BOUNDARY || self.boundary.contains(&n)
+    }
+
+    /// PyMatching's `get_edge_weight_normalising_constant`.
+    fn normalising_constant(&self) -> Result<f64, String> {
+        let mut max_abs: f64 = 0.0;
+        let mut all_integral = true;
+        for e in &self.edges {
+            max_abs = max_abs.max(e.weight.abs());
+            all_integral &= e.weight.round() == e.weight;
+        }
+        if max_abs > MAX_EDGE_WEIGHT {
+            return Err(format!(
+                "maximum absolute edge weight of {MAX_EDGE_WEIGHT} exceeded."
+            ));
+        }
+        Ok(if all_integral {
+            1.0
+        } else {
+            MAX_EDGE_WEIGHT / max_abs
+        })
+    }
+
+    /// Builds the decoder (PyMatching's `to_matching_graph` + `Mwpm`).
+    fn build(&self) -> Result<Solver, String> {
+        if self.num_observables > 64 {
+            return Err(format!(
+                "{} observables: more than 64 is not supported yet",
+                self.num_observables
+            ));
+        }
+        let n = self.num_nodes;
+        let nc = self.normalising_constant()?;
+        let mut adjacency: Vec<Vec<(u32, u32, u64)>> = vec![Vec::new(); n];
+        let mut negative_events = BTreeSet::new();
+        let mut negative_obs = BTreeSet::new();
+        let mut negative_sum: i64 = 0;
+        let toggle = |set: &mut BTreeSet<usize>, x: usize| {
+            if !set.remove(&x) {
+                set.insert(x);
+            }
+        };
+        let mask = |obs: &[usize]| obs.iter().fold(0u64, |m, &k| m ^ (1u64 << k));
+        let mut boundary_edges: Vec<Option<(i32, &[usize])>> = vec![None; n];
+        for e in &self.edges {
+            let w = (e.weight * nc).round() as i32 * 2;
+            let (b1, b2) = (self.is_boundary(e.u), self.is_boundary(e.v));
+            let single = match (b1, b2) {
+                (false, true) => Some(e.u),
+                (true, false) => Some(e.v),
+                (false, false) => None,
+                (true, true) => continue,
+            };
+            if let Some(u) = single {
+                if boundary_edges[u].is_none_or(|(old, _)| old > w) {
+                    boundary_edges[u] = Some((w, &e.observables));
+                }
+                continue;
+            }
+            if w < 0 {
+                e.observables
+                    .iter()
+                    .for_each(|&k| toggle(&mut negative_obs, k));
+                toggle(&mut negative_events, e.u);
+                toggle(&mut negative_events, e.v);
+                negative_sum += w as i64;
+            }
+            if e.u == e.v {
+                continue;
+            }
+            let obs = mask(&e.observables);
+            adjacency[e.u].push((e.v as u32, w.unsigned_abs(), obs));
+            adjacency[e.v].push((e.u as u32, w.unsigned_abs(), obs));
+        }
+        for (u, b) in boundary_edges.iter().enumerate() {
+            let Some((w, obs)) = *b else { continue };
+            if w < 0 {
+                obs.iter().for_each(|&k| toggle(&mut negative_obs, k));
+                toggle(&mut negative_events, u);
+                negative_sum += w as i64;
+            }
+            adjacency[u].insert(0, (NONE, w.unsigned_abs(), mask(obs)));
+        }
+        let mut s = Solver::new(adjacency);
+        s.normalising_constant = nc * 2.0;
+        if !self.boundary.is_empty() {
+            s.is_boundary_node = (0..n).map(|i| self.boundary.contains(&i)).collect();
+        }
+        s.negative_events = negative_events.iter().map(|&d| d as u32).collect();
+        s.negative_obs_mask = negative_obs.iter().fold(0, |m, &k| m ^ (1u64 << k));
+        s.negative_weight_sum = negative_sum;
+        Ok(s)
+    }
+
+    /// Builds the decoder now rather than at the first decode (useful before cloning).
+    pub fn prepare(&mut self) -> Result<(), String> {
+        self.solver().map(|_| ())
+    }
+
+    fn solver(&mut self) -> Result<&mut Solver, String> {
+        if self.solver.is_none() {
+            self.solver = Some(self.build()?);
+        }
+        Ok(self.solver.as_mut().unwrap())
+    }
+
+    /// Decodes one shot given the indices of the detectors that fired (distinct, any
+    /// order): the observables flipped by a minimum-weight correction (bit `k` = observable
+    /// `k`) and its weight.
+    pub fn decode_with_weight(&mut self, detection_events: &[usize]) -> Result<(u64, f64), String> {
+        let s = self.solver()?;
+        let res = s.decode(detection_events)?;
+        Ok((res.obs, res.weight as f64 / s.normalising_constant))
+    }
+
+    /// Decodes one shot: the predicted observable flips, bit `k` = observable `k`.
+    pub fn decode(&mut self, detection_events: &[usize]) -> Result<u64, String> {
+        Ok(self.decode_with_weight(detection_events)?.0)
+    }
+}
+
+impl crate::Decoder for Matching {
+    fn decode(&mut self, detection_events: &[usize]) -> Result<u64, String> {
+        Matching::decode(self, detection_events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusq_stab::DemInstruction::{Error, ShiftDetectors};
+
+    fn err(p: f64, targets: &[u64]) -> DemInstruction {
+        Error {
+            probability: p,
+            targets: targets.to_vec(),
+            tag: String::new(),
+        }
+    }
+
+    #[test]
+    fn repetition_line_matches_to_the_nearer_side() {
+        // B -1- 0 -1- 1 -1- 2 -1- 3 -1- B, observable on the left boundary edge.
+        let mut m = Matching::new();
+        m.add_boundary_edge(0, &[0], 1.0, None, MergeStrategy::Disallow)
+            .unwrap();
+        for i in 0..3 {
+            m.add_edge(i, i + 1, &[], 1.0, None, MergeStrategy::Disallow)
+                .unwrap();
+        }
+        m.add_boundary_edge(3, &[], 1.0, None, MergeStrategy::Disallow)
+            .unwrap();
+        assert_eq!(m.decode_with_weight(&[]).unwrap(), (0, 0.0));
+        assert_eq!(m.decode_with_weight(&[0]).unwrap(), (1, 1.0));
+        assert_eq!(m.decode_with_weight(&[3]).unwrap(), (0, 1.0));
+        assert_eq!(m.decode_with_weight(&[1, 2]).unwrap(), (0, 1.0));
+        assert_eq!(m.decode_with_weight(&[0, 3]).unwrap(), (1, 2.0));
+        assert_eq!(m.decode_with_weight(&[1]).unwrap(), (1, 2.0));
+        assert_eq!(m.decode_with_weight(&[0, 1, 2, 3]).unwrap(), (0, 2.0)); // 0-1 and 2-3
+    }
+
+    #[test]
+    fn errors_leave_the_decoder_usable() {
+        let mut m = Matching::new();
+        m.add_edge(0, 1, &[0], 2.0, None, MergeStrategy::Disallow)
+            .unwrap();
+        m.add_edge(1, 2, &[], 3.0, None, MergeStrategy::Disallow)
+            .unwrap();
+        assert!(m.decode(&[0]).unwrap_err().contains("No perfect matching"));
+        assert!(m.decode(&[5]).unwrap_err().contains("does not correspond"));
+        assert!(m.decode(&[1, 1]).unwrap_err().contains("more than once"));
+        assert_eq!(m.decode_with_weight(&[0, 2]).unwrap(), (1, 5.0));
+        assert!(
+            m.add_edge(1, 0, &[], 1.0, None, MergeStrategy::Disallow)
+                .unwrap_err()
+                .contains("already exists")
+        );
+        assert!(
+            m.add_edge(0, 2, &[], 2e7, None, MergeStrategy::Disallow)
+                .is_err()
+        );
+        assert_eq!(m.num_edges(), 2);
+    }
+
+    #[test]
+    fn dem_shifts_and_hyperedges() {
+        let dem = Dem {
+            instructions: vec![
+                err(0.1, &[0, 1]),
+                ShiftDetectors {
+                    coords: vec![],
+                    shift: 1,
+                    tag: String::new(),
+                },
+                err(0.1, &[0, 1 | OBSERVABLE_BIT]), // D1 L1
+                err(0.1, &[0, 1, 2]),               // D1 D2 D3: ignored
+                err(0.2, &[1, SEPARATOR, 0, 2]),    // D2 ^ D1 D3
+                err(0.0, &[1]),                     // p = 0: ignored
+            ],
+        };
+        let m = Matching::from_dem(&dem).unwrap();
+        assert_eq!((m.num_nodes(), m.num_observables()), (4, 2));
+        assert_eq!(m.ignored_hyperedges(), 1);
+        assert_eq!(m.num_edges(), 4); // (0,1), (1,B), (2,B), (1,3)
+        let w = |p: f64| ((1.0 - p) / p).ln();
+        assert_eq!(m.edge(0, Some(1)), Some((w(0.1), Some(0.1), &[][..])));
+        assert_eq!(m.edge(1, None), Some((w(0.1), Some(0.1), &[1][..])));
+        assert_eq!(m.edge(2, None), Some((w(0.2), Some(0.2), &[][..])));
+        assert_eq!(m.edge(3, Some(1)), Some((w(0.2), Some(0.2), &[][..])));
+        assert_eq!(m.edge(0, None), None);
+    }
+
+    #[test]
+    fn replaced_edges_keep_their_new_observables() {
+        // PyMatching 2.4 reports num_fault_ids = 1 here and drops L1 from the prediction.
+        let mut m = Matching::new();
+        m.add_edge(0, 1, &[0], 4.0, None, MergeStrategy::Disallow)
+            .unwrap();
+        m.add_edge(1, 0, &[1], 2.0, None, MergeStrategy::SmallestWeight)
+            .unwrap();
+        assert_eq!(m.num_observables(), 2);
+        assert_eq!(m.decode_with_weight(&[0, 1]).unwrap(), (0b10, 2.0));
+    }
+
+    #[test]
+    fn merge_weights_of_independent_errors() {
+        let w = |p: f64| ((1.0 - p) / p).ln();
+        let (p, q) = (0.1, 0.2);
+        let merged = merge_weights(w(p), w(q));
+        let pq = p * (1.0 - q) + q * (1.0 - p);
+        assert!((merged - w(pq)).abs() < 1e-12);
+        let mut m = Matching::new();
+        m.add_edge(0, 1, &[0], w(p), Some(p), MergeStrategy::Independent)
+            .unwrap();
+        m.add_edge(1, 0, &[1], w(q), Some(q), MergeStrategy::Independent)
+            .unwrap();
+        assert_eq!(
+            m.edge(1, Some(0)),
+            Some((merge_weights(w(q), w(p)), Some(pq), &[0][..]))
+        );
+        m.add_edge(0, 1, &[], 1.0, None, MergeStrategy::Independent)
+            .unwrap();
+        assert_eq!(m.edge(0, Some(1)).unwrap().1, None); // unknown once one side is unknown
+        assert!((merge_weights(2.0, -2.0) + merge_weights(2.0, 2.0)).abs() < 1e-12);
+    }
+}

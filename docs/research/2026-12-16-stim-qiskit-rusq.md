@@ -415,9 +415,9 @@ Legend: ✅ done · 🟡 partial · ❌ missing.
 | Why | No decoding, no logical error rate. |
 | Qiskit | None. |
 | Stim | None; sinter's contract: compile for a DEM once, then decode bit-packed shot-major batches; optional discard byte. |
-| Rusq today | ❌ |
-| Missing | Everything. Hyperedge-capable decoders for qLDPC. |
-| **Rusq plan** | `Decoder` trait mirroring sinter's proven contract: `compile(&Dem) -> Box<dyn CompiledDecoder>`, `decode_batch(dets_shot_major: &[u64], out: &mut [u64])`. One shared test suite (exhaustive single errors, known syndromes, random DEMs vs reference). Order: PyMatching via PyO3 (reference, feature-gated) → native sparse-blossom matching, checked against PyMatching → BP+OSD for qLDPC, checked against `ldpc` *(not from the repo)* → Union-Find. |
+| Rusq today | ✅ `rusq_decode`: `Decoder` trait; `Matching`, a Rust port of PyMatching 2 (sparse blossom), bit-identical to PyMatching 2.4; batch and threaded decoding of `DetectorSamples`. |
+| Missing | Correlated matching; more than 64 observables; decoding to edges / matched pairs; hyperedge-capable decoders for qLDPC; Union-Find. |
+| **Rusq plan** | Next decoders reuse the same test style (PyMatching or another reference shot for shot, plus an exact oracle on small graphs): correlated matching (PyMatching's implied weights) → BP+OSD and Relay-BP for qLDPC, checked against `ldpc` / `relay-bp` *(not from the repo)* → Union-Find. Plan changed on 2026-12-16: no PyO3 wrapper of PyMatching; the native port is the reference implementation. |
 
 ### S7 Monte Carlo at scale
 
@@ -567,12 +567,17 @@ only Stim proves "same as Stim"; matching both is evidence of being right.
      and every option, including decomposition; fails for the same reasons.
    - Qiskit: none (no DEM in Qiskit). Independent check instead: the DEM's predicted
      flip rates match frame sampling.
-5. Decoder: `Decoder` trait + **Rusq's own Rust port of PyMatching 2 (sparse blossom)**.
+5. **Done (correlated matching and >64 observables pending).** Decoder: `Decoder` trait
+   + **Rusq's own Rust port of PyMatching 2 (sparse blossom)** (`rusq_decode`).
    - No Python and no PyO3. fusion-blossom measured 12-46x slower and was rejected
      (`docs/benchmarks/2026-12-16-mwpm-fusion-vs-pymatching.md`).
-   - PyMatching: the same matching weight on every shot, and logical error curves equal to
-     Stim + PyMatching.
-   - Target: PyMatching speed or better on one thread, then threads over shot batches.
+   - PyMatching: the same prediction and the same weight (exact double) on every shot:
+     18,640 fixture shots (QEC circuits, DEMs, random graphs) and ~700k surface code shots
+     up to d = 21. Logical error rates of the full Rusq pipeline equal Stim + PyMatching.
+   - Independent check: exact minimum weight by enumerating every edge subset on 300
+     small graphs (negative weights included).
+   - Speed: 0.76-1.03x PyMatching's time on one thread; threads over shot batches scale
+     ~3.8x on 4 performance cores.
    - Qiskit: none (no decoders in Qiskit).
 6. Measurement and speed: memory/time vs Stim and PyMatching (and Aer as in the rep3
    test), then threads, then NEON/AVX2.

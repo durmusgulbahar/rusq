@@ -7,6 +7,11 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `rusq_stab`: Stim-compatible `.stim` circuits, Pauli frame simulator, tableau
+  simulator and reference samples, detector error models (bit-identical to Stim).
+- `rusq_decode`: `Decoder` trait and `Matching`, a Rust port of PyMatching 2's sparse
+  blossom with the same predictions and weights as PyMatching 2.4; batch and threaded
+  decoding of sampled detection events.
 - `QuantumCircuit::validate()` and `Gate::qubits()`; `RusqError::DuplicateQubit`.
   Simulators, QASM export, the router and the IBM provider reject invalid circuits
   with a clear message.
