@@ -722,6 +722,10 @@ impl MeasurementSamples {
     pub fn get(&self, shot: usize, m: usize) -> bool {
         (self.bits[m * self.words + shot / 64] >> (shot % 64)) & 1 == 1
     }
+    /// Measurement `m` of every shot, one bit per shot (bits past the last shot are 0).
+    pub fn row(&self, m: usize) -> &[u64] {
+        &self.bits[m * self.words..(m + 1) * self.words]
+    }
     pub fn count(&self, m: usize) -> u64 {
         self.bits[m * self.words..(m + 1) * self.words]
             .iter()

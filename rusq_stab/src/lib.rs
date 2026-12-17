@@ -23,6 +23,7 @@ pub mod circuit;
 pub mod codes;
 pub mod css;
 pub mod dem;
+pub mod formats;
 pub mod frame;
 pub mod gates;
 pub mod rng;

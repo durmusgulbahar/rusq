@@ -951,8 +951,11 @@ version = "0.1.0"
 dependencies = [
  "rusq_algorithms",
  "rusq_core",
+ "rusq_decode",
  "rusq_qasm",
  "rusq_sim",
+ "rusq_stab",
+ "serde_json",
 ]
 
 [[package]]

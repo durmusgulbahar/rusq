@@ -1,6 +1,6 @@
 [package]
 name = "rusq_cli"
-description = "Demos and integration examples for the Rusq quantum SDK"
+description = "The rusq command line (QEC sampling, error models and decoding) and demos"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,3 +15,6 @@ rusq_core = { workspace = true }
 rusq_qasm = { workspace = true }
 rusq_sim = { workspace = true }
 rusq_algorithms = { workspace = true }
+rusq_stab = { workspace = true }
+rusq_decode = { workspace = true }
+serde_json = { workspace = true }

@@ -47,6 +47,21 @@ cd rusq
 cargo run --example quickstart
 ```
 
+### The `rusq` command line
+
+Stim's and PyMatching's command names, flags and result formats; JSON reports for
+scripts and agents (`rusq help` lists everything):
+
+```sh
+cargo install --path rusq_cli    # or: cargo build --release -p rusq_cli
+rusq gen --code surface_code --task rotated_memory_z --distance 5 --rounds 5 \
+    --after_clifford_depolarization 0.001 --out c.stim
+rusq analyze_errors --in c.stim --decompose_errors --out c.dem
+rusq detect --in c.stim --shots 100000 --seed 1 --out d.b8 --out_format b8 --obs_out o.b8 --obs_out_format b8
+rusq count_mistakes --dem c.dem --in d.b8 --in_format b8 --obs_in o.b8 --obs_in_format b8
+rusq estimate --in c.stim --shots 1000000 --seed 1     # sample + decode, prints JSON
+```
+
 ## Features
 
 | Area | What you get |
@@ -71,7 +86,7 @@ cargo run --example quickstart
 | [`rusq_providers`](rusq_providers) | Local and cloud (IBM Quantum) execution backends |
 | [`rusq_stab`](rusq_stab) | Stabilizer / QEC layer: Stim-compatible `.stim` circuits, frame and tableau simulators, detector error models |
 | [`rusq_decode`](rusq_decode) | QEC decoders: minimum-weight perfect matching (a Rust port of PyMatching 2's sparse blossom) |
-| [`rusq_cli`](rusq_cli) | Demos and examples (not published) |
+| [`rusq_cli`](rusq_cli) | The `rusq` command line (QEC sampling, error models, decoding) and demos |
 
 The design follows a compiler "hourglass": a user-facing builder API on top,
 a backend-agnostic IR in the middle, and pluggable backends (simulators,

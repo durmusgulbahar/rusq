@@ -857,6 +857,14 @@ impl DetectorSamples {
     pub fn observable(&self, shot: usize, k: usize) -> bool {
         (self.obs[k * self.words + shot / 64] >> (shot % 64)) & 1 == 1
     }
+    /// Detector `d` of every shot, one bit per shot (bits past the last shot are 0).
+    pub fn detector_row(&self, d: usize) -> &[u64] {
+        &self.dets[d * self.words..(d + 1) * self.words]
+    }
+    /// Observable `k` of every shot, one bit per shot (bits past the last shot are 0).
+    pub fn observable_row(&self, k: usize) -> &[u64] {
+        &self.obs[k * self.words..(k + 1) * self.words]
+    }
     /// Number of shots in which detector `d` fired.
     pub fn detector_count(&self, d: usize) -> u64 {
         self.dets[d * self.words..(d + 1) * self.words]

@@ -475,7 +475,7 @@ Legend: ✅ done · 🟡 partial · ❌ missing.
 |---|---|
 | Qiskit | Python, C API, Rust crates. |
 | Stim | Python, CLI, C++, JS/WASM. |
-| Rusq today | 🟡 Rust library, demo CLI. |
+| Rusq today | 🟡 Rust library; `rusq` CLI with Stim/PyMatching commands, formats and JSON reports (2026-12-17). |
 | **Rusq plan** | CLI over `.stim`/`.dem` files with JSON output first (also the base for the later agent layer), then Python bindings via PyO3. |
 
 ### S13 Reproducibility
@@ -502,7 +502,7 @@ Legend: ✅ done · 🟡 partial · ❌ missing.
 | S9 Compilation | ✅ best + FT passes | ❌ | 🟡 | frozen; QEC mapping later |
 | S10 Hardware / data | ✅ | 🟡 m2d | 🟡 | m2d after tableau |
 | S11 Visualization | ✅ | ✅ | 🟡 | `.stim` export |
-| S12 Interfaces | ✅ Py/C | ✅ Py/CLI/JS | 🟡 | CLI+JSON, then Python, agent layer |
+| S12 Interfaces | ✅ Py/C | ✅ Py/CLI/JS | 🟡 CLI+JSON | Python, agent layer |
 | S13 Reproducibility | 🟡 | 🟡 machine/version bound | 🟡 | seed-stable across machines and threads |
 
 ---
@@ -620,4 +620,8 @@ only Stim proves "same as Stim"; matching both is evidence of being right.
    - **Step 7 is complete.**
    - Qiskit: gross / bivariate-bicycle code targets (MIR, `Target`).
 8. CLI + JSON; Python bindings; later the agent layer.
+   - **CLI + JSON: done (2026-12-17).** `rusq` reads and writes what Stim and PyMatching
+     do, byte for byte: `gen`, `sample`, `detect`, `analyze_errors`, `convert`,
+     `predict` and `count_mistakes`. It adds `estimate` and `stats` (JSON) and `--json`
+     reports. Sampling to b8 is 2.5x Stim on one thread (5.6x on 8); to `01` it is 20x.
    - Qiskit: Sampler V2 / `BitArray` result conventions.

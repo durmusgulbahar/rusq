@@ -42,6 +42,14 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 - `quickstart` example (`cargo run --example quickstart`).
 - Dual MIT / Apache-2.0 license, README, CONTRIBUTING guide, roadmap, CI workflow.
 
+- `rusq` command line (`rusq_cli`): `gen`, `sample`, `detect`, `analyze_errors`,
+  `convert` (Stim's names and flags), `predict`, `count_mistakes` (PyMatching's), plus
+  `estimate` and `stats` with JSON output and `--json` reports/errors; matching,
+  correlated matching, BP+OSD and Relay-BP decoders; threaded, results independent of
+  the thread count.
+- `rusq_stab::formats`: Stim's result formats (01, b8, r8, hits, dets, ptb64), byte for
+  byte; `Dem::from_dem_str` parses `.dem` text.
+
 ### Changed
 - Frame simulator: vectorizable gate loops (NEON / SSE2 / AVX2 via the compiler), no
   per-measurement allocations, circuit checked once per run; sampling 1.5–1.6x faster,

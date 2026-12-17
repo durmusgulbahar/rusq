@@ -12,7 +12,7 @@
 //!   that the DEM predicts must match the frame simulator.
 
 use rusq_stab::dem::{OBSERVABLE_BIT, SEPARATOR};
-use rusq_stab::{Circuit, DemInstruction, DemOptions, detector_error_model, sample_detectors};
+use rusq_stab::{Circuit, Dem, DemInstruction, DemOptions, detector_error_model, sample_detectors};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -427,6 +427,41 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
+/// Equal models, probabilities within 1e-12 relative (Stim prints them rounded).
+fn same_up_to_rounding(a: &Dem, b: &Dem) -> bool {
+    a.instructions.len() == b.instructions.len()
+        && a.instructions
+            .iter()
+            .zip(&b.instructions)
+            .all(|(x, y)| match (x, y) {
+                (
+                    DemInstruction::Error {
+                        probability: p,
+                        targets: t,
+                        tag: g,
+                    },
+                    DemInstruction::Error {
+                        probability: q,
+                        targets: u,
+                        tag: h,
+                    },
+                ) => (p - q).abs() <= 1e-12 * p.abs().max(q.abs()) && t == u && g == h,
+                (
+                    DemInstruction::Repeat {
+                        count: c,
+                        body: x,
+                        tag: g,
+                    },
+                    DemInstruction::Repeat {
+                        count: d,
+                        body: y,
+                        tag: h,
+                    },
+                ) => c == d && g == h && same_up_to_rounding(x, y),
+                _ => x == y,
+            })
+}
+
 #[test]
 fn folded_dems_match_stim_exactly() {
     let path = format!("{}/tests/data/folds.json", env!("CARGO_MANIFEST_DIR"));
@@ -434,6 +469,7 @@ fn folded_dems_match_stim_exactly() {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let (mut ok, mut folded, mut flattened, mut errors, mut stim_bugs, mut failures) =
         (0, 0, 0, 0, 0, Vec::new());
+    let mut parsed_stim = 0;
     for case in &cases {
         let c = Circuit::from_stim_str(&case.text).unwrap();
         let fake = Case {
@@ -486,6 +522,19 @@ fn folded_dems_match_stim_exactly() {
                     ));
                     continue;
                 }
+                // The text parser: Rusq's lossless text gives the same model back, and
+                // Stim's text (probabilities rounded) the same model up to rounding.
+                if Dem::from_dem_str(&dem.to_string()).as_ref() != Ok(&dem) {
+                    failures.push(format!("[{}] own text does not parse back", case.name));
+                    continue;
+                }
+                match Dem::from_dem_str(case.dem.as_ref().unwrap()) {
+                    Ok(parsed) if same_up_to_rounding(&parsed, &dem) => parsed_stim += 1,
+                    other => {
+                        failures.push(format!("[{}] stim text parses to {other:?}", case.name));
+                        continue;
+                    }
+                }
                 folded += dem.has_repeats() as usize;
                 if let Some(flat) = &case.flattened {
                     let ours = Value::Array(
@@ -536,8 +585,38 @@ fn folded_dems_match_stim_exactly() {
         "{ok} folded DEMs identical ({folded} with repeat blocks, {flattened} flattened), {errors} same failures, {stim_bugs} where Stim loses symptoms"
     );
     assert_eq!(stim_bugs, 1);
+    assert_eq!(parsed_stim, ok, "every Stim text parses");
     assert!(
         ok > 950 && folded > 200 && flattened > 100 && errors > 80,
         "{ok} {folded} {flattened} {errors}"
     );
+}
+
+#[test]
+fn dem_text_parser_handles_syntax_and_rejects_bad_input() {
+    let text = "# comment\nERROR[a\\Cb](0.125) D0 ^ D1 L2 # trailing\n\nrepeat[r] 2 {\n    detector(1.5, -2) D3\n    shift_detectors(0, 1) 4\n}\nlogical_observable L7\n";
+    let dem = Dem::from_dem_str(text).unwrap();
+    assert_eq!(
+        dem.to_string(),
+        "error[a\\Cb](0.125) D0 ^ D1 L2\nrepeat[r] 2 {\n    detector(1.5, -2) D3\n    shift_detectors(0, 1) 4\n}\nlogical_observable L7"
+    );
+    match &dem.instructions[0] {
+        DemInstruction::Error { tag, .. } => assert_eq!(tag, "a]b"),
+        other => panic!("{other:?}"),
+    }
+    for bad in [
+        "error(1.5) D0",
+        "error D0",
+        "error(0.1) X0",
+        "detector L0",
+        "logical_observable D0",
+        "repeat 2 {\nerror(0.1) D0",
+        "}",
+        "shift_detectors D1",
+        "frobnicate D0",
+        "error[unclosed(0.1) D0",
+        "repeat 2\nerror(0.1) D0",
+    ] {
+        assert!(Dem::from_dem_str(bad).is_err(), "{bad:?} parsed");
+    }
 }
