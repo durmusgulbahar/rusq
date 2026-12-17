@@ -287,6 +287,59 @@ property check.
 5. **Fuzzing for crashes:** `cargo-fuzz` targets for the DEM parser, graph building and
    decoding. Run them for hours before 0.1.0, and keep the corpus.
 6. **Regression corpus:** every bug found by 1–5 becomes a fixture.
+
+   **5 and 6 done 2026-12-17** (`fuzz/`, nightly Rust, `cargo fuzz run -O -a`, overflow
+   checks on):
+   - **Targets:**
+     - `dem_text`: arbitrary `.dem` text;
+     - `dem_struct`: models built in code (any targets, probabilities, shifts, nested
+       `repeat`s);
+     - `graph`: graphs edge by edge (any weights, probabilities, observables, merge
+       strategies, boundary nodes, huge node ids).
+   - Whatever loads is decoded with all four decoding functions. Valid but large models
+     (above 2,000 nodes or 10^6 load steps) are loaded but not decoded: their cost is
+     by design.
+   - About 2 hours of CPU in five rounds; dem_text ran about 50 million times, graph
+     about 8 million.
+   - **Found and fixed:**
+     - **A hang inherited from PyMatching.** A node's cached radius is an `int32_t` in
+       PyMatching, while regions grow in 64-bit time. Weights are scaled so the largest
+       is 2^24 − 1, so a region growing past 2^31 (about 64 edges at the largest weight)
+       overflows it, and decoding never ends.
+       - Found as a 39,640-node model. Shrunk automatically (delta debugging) to a path
+         of 66 edges with one event.
+       - Realistic case: one event 70 edges from the boundary, uniform non-integer
+         weights (a distance-140 repetition code from a DEM). PyMatching 2.4 hangs too;
+         integer weights escape, because they are not scaled.
+       - Fixed by keeping the value in 64 bits. Below the threshold results are
+         unchanged, bit for bit: all fixture tests and 3000 differential cases agree.
+       - Worth reporting upstream (needs the user's approval).
+     - **Subnormal weights.** When every weight is below about 1e-301, the scaling
+       constant is infinite, `inf as i32` saturates and `× 2` overflowed. In release
+       builds that would silently give a negative weight. Now refused with a clear error.
+     - **`repeat` cost undercounted.** Empty and nested blocks cost their iterations but
+       were counted as nothing: `repeat 10^5 { repeat 10^5 { } }` walked 10^10 steps.
+       The limit now counts every iteration (`MAX_LOAD_STEPS`). It was lowered from
+       2^32 to 2^30, since loading runs at 10^7–10^8 steps a second.
+     - **Unused helpers removed.** `Dem::flattened` and `total_detector_shift` had
+       unchecked additions and expanded everything in memory. Matching no longer needs
+       them.
+   - **Found, not a bug:** sparse blossom is slow on adversarial graphs, as in
+     PyMatching. Both are models with p > 0.5, so most edges are negative:
+     - 50,000 nodes: 3.6 s per decode (PyMatching: 6.6 s), ×4 per doubling;
+     - 13,372 nodes: 32 s (PyMatching: 40 s), the same answer.
+
+     The fuzzer decodes models up to 2,000 nodes.
+   - **False alarms:** timeouts on tiny inputs while three ASan fuzzers saturated the
+     machine. Replayed alone, they run in 1 ms.
+   - **Regression corpus:**
+     - every input that failed is a case in `tests/bad_input.rs`: path hangs, a line far
+       from the boundary, subnormal weights, repeat costs;
+     - the minimized fuzz corpus is in `fuzz/corpus` (about 1 MB);
+     - CI fuzzes each target for a minute from it on every push.
+   - **Sabotage:**
+     - with the radius fix reverted, both hang tests hit the 10 s limit;
+     - without the per-iteration count, the repeat case hits the limit.
 7. **Sabotage round** on the new tests, as for every step; a missed bug means a new test.
 8. **Platforms:** tests and benchmarks in CI on Linux x86_64, macOS ARM and Windows. MSRV
    is pinned and tested.

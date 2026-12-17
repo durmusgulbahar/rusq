@@ -1029,7 +1029,7 @@ dependencies = [
 [[package]]
 name = "rust_matching"
 version = "0.1.0"
-source = "git+https://github.com/durmusgulbahar/rust_matching?rev=4371b69f4ee58c92822157868fa232764cf1e777#4371b69f4ee58c92822157868fa232764cf1e777"
+source = "git+https://github.com/durmusgulbahar/rust_matching?rev=83835211a5124dbec94bfeec9e3e14492b82faf0#83835211a5124dbec94bfeec9e3e14492b82faf0"
 
 [[package]]
 name = "rustix"
