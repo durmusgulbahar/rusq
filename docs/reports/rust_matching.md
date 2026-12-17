@@ -1,0 +1,180 @@
+# rust_matching: the sparse blossom decoder as a standalone crate
+
+Date: 2026-12-17. Status: plan; no code has moved yet.
+
+## Decision
+- **Publish only the matching decoder first,** as its own crate, named `rust_matching`.
+  The name is free on crates.io; the API returned 404 on 2026-12-17.
+- **The rest of Rusq waits.** It gets a new name and is published only once it is mature
+  (see `cargo-crate-open-source-roadmap.md`).
+- **Why matching first:**
+  - It is the most self-contained part of Rusq and the best tested.
+  - It is bit-identical to PyMatching 2.4, the decoder the field uses.
+  - Rust has no maintained, pure-Rust PyMatching-grade decoder. `fusion-blossom` measured
+    12–46x slower than PyMatching. The `pymatching` crate is bindings to the C++ library,
+    not a Rust implementation.
+
+## What it is today
+`rusq_decode/src/matching/`, 2832 lines: a line-by-line Rust port of PyMatching 2.4's
+sparse blossom.
+
+| file | lines | content |
+|---|---|---|
+| `mod.rs` | 917 | public `Matching`: graph building (edge by edge or from a DEM), merge strategies, weight discretization (≤ 2^24, as PyMatching), decoding, correlated reweighting |
+| `flooder.rs` | 968 | graph flooder: region growth, radix-heap event queue, collisions |
+| `mwpm.rs` | 569 | blossom logic: alternating trees, blossom formation and shattering, match extraction |
+| `search.rs` | 378 | bidirectional Dijkstra for decoding to edges and correlated matching |
+
+Public API:
+- **Building the graph:**
+  - `Matching::new` builds an empty graph, which `add_edge`, `add_boundary_edge` and
+    `set_boundary_nodes` fill in.
+  - `Matching::from_dem` builds it from a model, and
+    `Matching::from_dem_with_correlations` adds correlated weights.
+  - `MergeStrategy` and `merge_weights` decide what happens to parallel edges.
+- **Inspecting it:** `num_nodes`, `num_detectors`, `num_observables`, `num_edges`, `edge`
+  and `ignored_hyperedges`.
+- **Decoding:** `prepare`, then `decode` / `decode_with_weight`, and
+  `decode_correlated(_with_weight)`. `decode_to_edges(_correlated)` returns the solution
+  as edges.
+- **Through the `Decoder` trait:** with `decode_samples` (and its parallel version) and
+  `sample_and_count_logical_errors`.
+
+Dependencies to remove for a standalone crate:
+- **`rusq_stab::Dem`**, used in `from_dem`. The `.dem` text format is small, and
+  `Dem::from_dem_str` is about 150 lines.
+- **The `Decoder` trait and batch helpers in `rusq_decode`.** The helpers that need
+  `rusq_stab` sampling stay in Rusq.
+
+### Performance (M3, against PyMatching 2.4, identical predictions on every shot)
+
+| d | p | PyMatching µs/shot | rust_matching µs/shot | ratio |
+|---|---|---|---|---|
+| 5 | 0.001 | 0.25 | 0.21 | 0.86 |
+| 9 | 0.01 | 32.39 | 33.29 | 1.03 |
+| 17 | 0.001 | 11.77 | 9.47 | 0.80 |
+| 21 | 0.001 | 22.85 | 18.61 | 0.81 |
+| 21 | 0.005 | 200.62 | 200.95 | 1.00 |
+
+- **One thread:** 20% faster at low p, at parity at high p.
+- **Threads:** one graph is shared across threads (`Arc`); 8 threads give about 4x.
+- **Correlated matching** (d=5, p=0.005, 100k shots): PyMatching 0.43 s, ours 0.45 s on 1
+  thread and 0.10 s on 8, with the same predictions.
+- **Memory:** decoding 1M shots of d=5 takes 17 MB in Rust; PyMatching's Python flow
+  takes 122 MB.
+
+## Tests today
+`rusq_decode/tests/matching.rs`, `rusq_decode/tests/correlated.rs`:
+
+| test | oracle | size |
+|---|---|---|
+| `qec_shots_match_pymatching_exactly` | PyMatching 2.4: prediction and weight | 27 QEC circuits |
+| `dem_shots_match_pymatching_exactly` | PyMatching | 76 DEMs |
+| `graph_shots_match_pymatching_exactly` | PyMatching, all merge strategies | 250 hand-built and random graphs |
+| `matches_exact_minimum_weight_on_small_graphs` | brute force over all edge subsets (independent of PyMatching) | 300 graphs of 2–8 nodes, every syndrome |
+| `logical_error_rates_match_stim_and_pymatching` | Stim + PyMatching curves | 7 curves |
+| `batch_helpers_agree_with_single_shots`, `parallel_decoding_does_not_depend_on_threads` | self-consistency | — |
+| `correlated_decoding_matches_pymatching_exactly` | PyMatching `enable_correlations` | 203 cases, 13,260 shots |
+| `solution_edges_explain_the_syndrome_and_carry_the_weight` | property | correlated fixture |
+| `correlations_lower_weights_and_need_correlated_errors` | property and a hand example | — |
+
+Also from earlier work:
+- Sabotage rounds on the port caught every injected bug (14/14 for correlated matching).
+- The CLI and the Python bindings are checked against PyMatching's command line and
+  Python API.
+
+## Detailed test plan (before publishing)
+Each item names its oracle. A test without an independent oracle only counts as a
+property check.
+
+1. **Differential fuzzing against PyMatching, at scale.** A generator script writes
+   graphs of kinds the fixtures don't cover yet:
+   - negative and zero weights;
+   - disconnected components;
+   - boundary-heavy graphs and many boundary nodes;
+   - high-degree nodes;
+   - all 64 observables;
+   - weights near the 2^24 discretization limit, and mixed tiny/huge weights;
+   - parallel edges under every merge strategy;
+   - detectors with no edges.
+
+   Aim for about 10k graphs × many syndromes, all identical to PyMatching. Reproducible
+   with a seed, fixtures kept small or generated on demand.
+2. **Wider brute-force oracle.**
+   - Exact minimum weight by dynamic programming over subsets of the detection events,
+     with all-pairs shortest paths. This reaches about 16–18 events instead of 8 nodes.
+   - Also cover boundary, negative weights and non-planar random graphs.
+   - The oracle doesn't depend on PyMatching.
+3. **Property tests** on random graphs and syndromes:
+   - the solution's edges explain the syndrome;
+   - the reported weight is the sum of the edges' weights;
+   - relabelling detectors leaves the weight unchanged;
+   - decoding is deterministic, and order-independent across batch, parallel and single
+     shot;
+   - adding a detection event pair that cancels changes nothing.
+4. **Bad input:**
+   - NaN, infinite or negative probabilities;
+   - out-of-range detectors, and syndromes with repeated detectors;
+   - empty graphs;
+   - no perfect matching (an odd component without a boundary);
+   - more than 64 observables.
+
+   Each must return an `Err` with a message, never panic or loop.
+5. **Fuzzing for crashes:** `cargo-fuzz` targets for the DEM parser, graph building and
+   decoding. Run them for hours before 0.1.0, and keep the corpus.
+6. **Regression corpus:** every bug found by 1–5 becomes a fixture.
+7. **Sabotage round** on the new tests, as for every step; a missed bug means a new test.
+8. **Platforms:** tests and benchmarks in CI on Linux x86_64, macOS ARM and Windows. MSRV
+   is pinned and tested.
+9. **Benchmarks shipped with the crate:**
+   - Criterion benchmarks on surface codes, d = 5 to 21;
+   - a script that compares with PyMatching on the same machine.
+
+## Crate design
+- **Name:** `rust_matching`. Library name `rust_matching`, so code says
+  `use rust_matching::Matching`.
+- **No dependency on the rest of Rusq.** It carries:
+  - a small `.dem` parser, moved from `rusq_stab::Dem::from_dem_str`, which handles only
+    what matching needs: `error`, `detector`, `logical_observable`, `shift_detectors`,
+    `repeat`, and `^` separators;
+  - `Matching::from_dem_str(&str)`.
+- **Rusq uses `rust_matching` as a dependency,** so there is one copy of the code.
+- **Optional features, all off by default:**
+  - `rayon` or std-thread batch helpers (`decode_batch`, from packed bits);
+  - `serde`.
+- **License:** Apache-2.0 only.
+  - The code is derived from PyMatching, which is Apache-2.0. Dual MIT licensing of a
+    derived work is not ours to give.
+  - Keep a `NOTICE` file crediting PyMatching (Copyright 2022 PyMatching Contributors).
+  - List the changes, as the Apache license asks.
+  - Keep the attribution header in the source.
+  - Cite the sparse blossom paper (Higgott & Gidney, 2023) in the README.
+- **Package:**
+  - `exclude` the fixtures (23 MB; crates.io's limit is 10 MB);
+  - check the size with `cargo package --list`;
+  - fixtures stay in the repository, with their generator scripts.
+- **Docs:**
+  - a README with a quick start, the exactness claim and how it is tested, benchmarks,
+    and the relation to PyMatching;
+  - rustdoc on every public item;
+  - examples: decoding a DEM, and a decoding loop over a b8 file.
+- **Versioning:** 0.x until the API settles. Semver from then on, with a CHANGELOG.
+
+## Publication checklist
+- [ ] Tests 1–7 above done and green; sabotage round reported.
+- [ ] The crate extracted (`rust_matching/` in the repo or its own repo); Rusq switched
+      to it; all Rusq tests still green.
+- [ ] `LICENSE-APACHE`, `NOTICE`, README, CHANGELOG, rustdoc, examples.
+- [ ] CI green on Linux, macOS and Windows; MSRV set.
+- [ ] Branches merged and pushed, so the crate's `repository` link shows the code. Needs
+      the user's approval.
+- [ ] `cargo publish --dry-run` clean, package under 10 MB.
+- [ ] The user runs `cargo login` and approves `cargo publish`. Only the user's account
+      publishes, and the token never passes through Claude.
+- [ ] After release: a docs.rs check and a tagged GitHub release.
+
+## Open questions for the user
+- **Where the crate lives:** in the Rusq repository (a workspace member), or in its own
+  repository. A repository of its own makes the crate independent of Rusq's rename.
+- **PyPI:** whether to also publish Python bindings of the standalone decoder, or keep
+  Python for later.
