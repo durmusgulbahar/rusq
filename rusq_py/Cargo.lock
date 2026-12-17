@@ -272,7 +272,7 @@ version = "0.1.0"
 [[package]]
 name = "rust_matching"
 version = "0.1.0"
-source = "git+https://github.com/durmusgulbahar/rust_matching?rev=617759bd79cd9689d2390af3da3d37c4bde193c3#617759bd79cd9689d2390af3da3d37c4bde193c3"
+source = "git+https://github.com/durmusgulbahar/rust_matching?rev=d2de05de1c2b503b0c9bb2077df9f55fb8987479#d2de05de1c2b503b0c9bb2077df9f55fb8987479"
 
 [[package]]
 name = "rustc-hash"

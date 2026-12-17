@@ -215,6 +215,34 @@ property check.
    - decoding is deterministic, and order-independent across batch, parallel and single
      shot;
    - adding a detection event pair that cancels changes nothing.
+
+   **Done 2026-12-17** (`tests/properties.rs`, rust_matching `d2de05d`):
+   - 600 graphs of up to 80 nodes, integral and float weights, negative edges, boundary
+     nodes; 9328 shots for the solution properties, 8000 for relabelling and scaling,
+     6000 for determinism.
+   - Checked:
+     - the edges flip exactly the events, and their weights add up to the reported
+       weight (exactly for integral weights, within the discretization otherwise);
+     - no correction (the flipped edges) weighs less;
+     - relabelling nodes keeps the weight; scaling weights by c keeps the prediction and
+       scales the weight;
+     - repeats, clones, threads and event order give the same answer;
+     - events on boundary nodes are ignored.
+   - "An event pair that cancels" became "events on boundary nodes are ignored". A
+     repeated event is an error, as in PyMatching (item 4).
+   - **Fix found:** ties were broken by the order the caller listed the events in, so an
+     unsorted list could give another optimal answer than PyMatching (whose syndromes
+     are dense, so always ascending). Events are now sorted first, with no copy when
+     already sorted. Rusq passes sorted events, so its results don't change.
+   - **Behaviour found (shared with PyMatching):** with tied shortest paths,
+     `decode_to_edges` can return another optimal correction than the one whose
+     observables `decode` reports. The prediction comes from the flooder's regions, the
+     edges from a separate shortest-path search. Checked on one case against PyMatching:
+     same edges, same prediction. Seen in 33 of 9328 shots, all with integral weights.
+     The README documents it.
+   - Sabotage: 3 of 3 caught (no sorting, a dropped negative edge, a weight off by one
+     unit).
+   - Rusq now pins rust_matching `d2de05d`: 276 workspace and 41 Python tests pass.
 4. **Bad input:**
    - NaN, infinite or negative probabilities;
    - out-of-range detectors, and syndromes with repeated detectors;
