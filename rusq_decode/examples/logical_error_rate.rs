@@ -2,7 +2,7 @@
 //!
 //! cargo run --release -p rusq_decode --example logical_error_rate -- circuit.stim [shots] [seed] [threads]
 
-use rusq_decode::{Matching, count_logical_errors_parallel};
+use rusq_decode::{count_logical_errors_parallel, matching_from_dem};
 use rusq_stab::{Circuit, DemOptions, detector_error_model, sample_detectors};
 use std::time::Instant;
 
@@ -19,7 +19,7 @@ fn main() {
         ..DemOptions::default()
     };
     let dem = detector_error_model(&circuit, &opts).unwrap();
-    let mut m = Matching::from_dem(&dem).unwrap();
+    let mut m = matching_from_dem(&dem).unwrap();
     m.prepare().unwrap();
     let t_dem = t.elapsed();
     let t = Instant::now();

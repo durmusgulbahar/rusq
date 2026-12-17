@@ -11,6 +11,8 @@ Date: 2026-12-17.
 3. **The SDK is published only once it is mature,** by the criteria in phase 3.
 4. **Nothing goes out without the user's approval.** That covers pushes, crates.io and
    PyPI.
+5. **`rust_matching` has its own repository** (2026-12-17), and Rusq depends on it.
+   Nothing is published yet: development and tests continue first.
 
 ## Phase 0: make the repository publishable
 - **Merge the stacked branches into `main`, in order.** The order is: correlated matching,

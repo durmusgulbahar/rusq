@@ -11,7 +11,9 @@
 //! DEM, which does not know about leakage, as a real decoder would not. Prints a
 //! markdown table: logical errors with plain and correlated matching, and the time of
 //! sampling alone with and without leakage.
-use rusq_decode::{Matching, sample_and_count_logical_errors};
+use rusq_decode::{
+    matching_from_dem, matching_from_dem_with_correlations, sample_and_count_logical_errors,
+};
 use rusq_stab::{
     Circuit, DemOptions, Noise, detector_error_model, generate, sample_detectors_parallel,
 };
@@ -59,8 +61,8 @@ fn main() {
         )
         .unwrap();
         let dem = detector_error_model(&clean, &opts).unwrap();
-        let plain = Matching::from_dem(&dem).unwrap();
-        let corr = Matching::from_dem_with_correlations(&dem).unwrap();
+        let plain = matching_from_dem(&dem).unwrap();
+        let corr = matching_from_dem_with_correlations(&dem).unwrap();
         for (leak, seep) in [
             (0.0, 0.0),
             (1e-4, 0.1),

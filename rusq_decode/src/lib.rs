@@ -1,7 +1,8 @@
 //! QEC decoders of Rusq.
 //!
 //! - [`Matching`]: minimum-weight perfect matching, a Rust port of PyMatching 2's
-//!   sparse blossom. Same predictions and weights as PyMatching, bit for bit.
+//!   sparse blossom. Same predictions and weights as PyMatching, bit for bit. It lives in
+//!   its own crate, [`rust_matching`]; [`matching_from_dem`] builds it from a Rusq DEM.
 //! - [`BpOsd`]: belief propagation + ordered-statistics decoding for qLDPC codes and
 //!   hyperedge DEMs, a port of the `ldpc` package.
 //! - [`RelayBp`]: Relay-BP (memory BP ensembles) for qLDPC codes, a port of IBM's
@@ -11,7 +12,7 @@
 //! logical observables flipped. See `docs/research/2026-12-16-stim-qiskit-rusq.md`, step 5.
 //!
 //! ```
-//! use rusq_decode::{Decoder, Matching, count_logical_errors};
+//! use rusq_decode::{count_logical_errors, matching_from_dem};
 //! use rusq_stab::{Circuit, DemOptions, detector_error_model, sample_detectors};
 //!
 //! let circuit = Circuit::from_stim_str(
@@ -20,7 +21,7 @@
 //! )
 //! .unwrap();
 //! let dem = detector_error_model(&circuit, &DemOptions::default()).unwrap();
-//! let mut matching = Matching::from_dem(&dem).unwrap();
+//! let mut matching = matching_from_dem(&dem).unwrap();
 //! assert_eq!(matching.decode(&[1]).unwrap(), 1); // qubit 2 flipped
 //! let samples = sample_detectors(&circuit, 10_000, 7).unwrap();
 //! let errors = count_logical_errors(&mut matching, &samples).unwrap();
@@ -28,19 +29,79 @@
 //! ```
 
 pub mod bposd;
-pub mod matching;
 pub mod relay;
 
 pub use bposd::{BpMethod, BpOsd, BpOsdOptions, BpSchedule, DemMatrices, OsdMethod};
-pub use matching::{Matching, MergeStrategy};
 pub use relay::{RelayBp, RelayOptions, StoppingCriterion};
 use rusq_stab::{BATCH_SHOTS, Circuit, DetectorSamples, sample_detectors_range};
+pub use rust_matching as matching;
+pub use rust_matching::{Matching, MergeStrategy};
 
 /// A decoder: detection events of one shot in, predicted observable flips out.
 pub trait Decoder {
     /// `detection_events` are the indices of the detectors that fired, distinct.
     /// Returns the predicted observable flips, bit `k` = observable `k`.
     fn decode(&mut self, detection_events: &[usize]) -> Result<u64, String>;
+}
+
+/// The same model as a [`rust_matching::Dem`]: the two types have the same
+/// instructions, so nothing is lost (probabilities are copied, not printed).
+pub fn to_matching_dem(dem: &rusq_stab::Dem) -> rust_matching::Dem {
+    use rusq_stab::DemInstruction as S;
+    use rust_matching::DemInstruction as M;
+    let instructions = dem
+        .instructions
+        .iter()
+        .map(|inst| match inst.clone() {
+            S::Error {
+                probability,
+                targets,
+                tag,
+            } => M::Error {
+                probability,
+                targets,
+                tag,
+            },
+            S::Detector {
+                coords,
+                target,
+                tag,
+            } => M::Detector {
+                coords,
+                target,
+                tag,
+            },
+            S::LogicalObservable { target, tag } => M::LogicalObservable { target, tag },
+            S::ShiftDetectors { coords, shift, tag } => M::ShiftDetectors { coords, shift, tag },
+            S::Repeat { count, body, tag } => M::Repeat {
+                count,
+                body: to_matching_dem(&body),
+                tag,
+            },
+        })
+        .collect();
+    rust_matching::Dem { instructions }
+}
+
+/// [`Matching::from_dem`] for a Rusq detector error model.
+pub fn matching_from_dem(dem: &rusq_stab::Dem) -> Result<Matching, String> {
+    Matching::from_dem(&to_matching_dem(dem))
+}
+
+/// [`Matching::from_dem_with_correlations`] for a Rusq detector error model.
+pub fn matching_from_dem_with_correlations(dem: &rusq_stab::Dem) -> Result<Matching, String> {
+    Matching::from_dem_with_correlations(&to_matching_dem(dem))
+}
+
+/// Graphs loaded with correlations decode with two-pass correlated matching.
+impl Decoder for Matching {
+    fn decode(&mut self, detection_events: &[usize]) -> Result<u64, String> {
+        if self.has_correlations() {
+            self.decode_correlated(detection_events)
+        } else {
+            Matching::decode(self, detection_events)
+        }
+    }
 }
 
 /// Predictions for every shot of `samples`.

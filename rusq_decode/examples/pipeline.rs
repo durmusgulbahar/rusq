@@ -10,7 +10,7 @@
 //!
 //! Prints one JSON line: seconds of the stage (reading the circuit excluded) and counts.
 
-use rusq_decode::{Matching, sample_and_count_logical_errors};
+use rusq_decode::{Matching, matching_from_dem, sample_and_count_logical_errors};
 use rusq_stab::{Circuit, DemOptions, detector_error_model, sample_detectors_parallel};
 use std::io::Write;
 use std::time::Instant;
@@ -20,7 +20,7 @@ fn matching(circuit: &Circuit) -> Matching {
         decompose_errors: true,
         ..DemOptions::default()
     };
-    let mut m = Matching::from_dem(&detector_error_model(circuit, &opts).unwrap()).unwrap();
+    let mut m = matching_from_dem(&detector_error_model(circuit, &opts).unwrap()).unwrap();
     m.prepare().unwrap();
     m
 }

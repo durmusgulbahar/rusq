@@ -532,9 +532,9 @@ decoder_methods!(Matching, {
             return Err(err("at most 64 observables"));
         }
         let mut inner = if enable_correlations {
-            rusq_decode::Matching::from_dem_with_correlations(&dem)
+            rusq_decode::matching_from_dem_with_correlations(&dem)
         } else {
-            rusq_decode::Matching::from_dem(&dem)
+            rusq_decode::matching_from_dem(&dem)
         }
         .map_err(err)?;
         inner.prepare().map_err(err)?;
@@ -666,9 +666,9 @@ fn estimate<'py>(
             };
             let dem = rusq_stab::detector_error_model(c, &opts)?;
             let mut m = if enable_correlations {
-                rusq_decode::Matching::from_dem_with_correlations(&dem)?
+                rusq_decode::matching_from_dem_with_correlations(&dem)?
             } else {
-                rusq_decode::Matching::from_dem(&dem)?
+                rusq_decode::matching_from_dem(&dem)?
             };
             m.prepare()?;
             rusq_decode::sample_and_count_logical_errors(&m, c, shots, seed, threads)

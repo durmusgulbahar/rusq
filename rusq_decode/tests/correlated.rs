@@ -9,7 +9,7 @@
 //!   solution's weight; correlations only ever lower weights, and a graph without
 //!   correlated errors decodes the same with and without them.
 
-use rusq_decode::{Decoder, Matching};
+use rusq_decode::{Decoder, Matching, matching_from_dem, matching_from_dem_with_correlations};
 use rusq_stab::dem::OBSERVABLE_BIT;
 use rusq_stab::{Dem, DemInstruction};
 use serde::Deserialize;
@@ -88,9 +88,9 @@ fn correlated_decoding_matches_pymatching_exactly() {
     for case in &fixture.cases {
         let dem = to_dem(&case.instructions);
         let built = if case.correlations {
-            Matching::from_dem_with_correlations(&dem)
+            matching_from_dem_with_correlations(&dem)
         } else {
-            Matching::from_dem(&dem)
+            matching_from_dem(&dem)
         };
         let mut m = match (built, &case.build_error) {
             (Err(e), Some(expected)) => {
@@ -179,7 +179,7 @@ fn solution_edges_explain_the_syndrome_and_carry_the_weight() {
     let mut checked = 0;
     for case in fixture.cases.iter().filter(|c| c.build_error.is_none()) {
         let dem = to_dem(&case.instructions);
-        let mut m = Matching::from_dem(&dem).unwrap();
+        let mut m = matching_from_dem(&dem).unwrap();
         for shot in case
             .shots
             .as_ref()
@@ -228,8 +228,8 @@ fn correlations_lower_weights_and_need_correlated_errors() {
             err(0.1, &[1, 2]),
         ],
     };
-    let mut a = Matching::from_dem_with_correlations(&plain).unwrap();
-    let mut b = Matching::from_dem(&plain).unwrap();
+    let mut a = matching_from_dem_with_correlations(&plain).unwrap();
+    let mut b = matching_from_dem(&plain).unwrap();
     for events in [vec![], vec![0], vec![1], vec![0, 2], vec![0, 1, 2]] {
         assert_eq!(
             a.decode_correlated_with_weight(&events).unwrap(),
@@ -250,7 +250,7 @@ fn correlations_lower_weights_and_need_correlated_errors() {
         .iter()
         .filter(|c| c.correlations && c.build_error.is_none())
     {
-        let mut m = Matching::from_dem_with_correlations(&to_dem(&case.instructions)).unwrap();
+        let mut m = matching_from_dem_with_correlations(&to_dem(&case.instructions)).unwrap();
         for shot in case
             .shots
             .as_ref()

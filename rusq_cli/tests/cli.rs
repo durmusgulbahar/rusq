@@ -1,7 +1,7 @@
 //! The `rusq` command line against Stim's and PyMatching's command lines (fixtures from
 //! tests/data/gen_cli_fixtures.py) and against the library calls it wraps.
 
-use rusq_decode::{Matching, sample_and_count_logical_errors};
+use rusq_decode::{matching_from_dem, sample_and_count_logical_errors};
 use rusq_stab::{
     Circuit, Dem, DemInstruction, DemOptions, detector_error_model, sample_detectors,
     sample_measurements,
@@ -350,7 +350,7 @@ fn estimate_matches_the_library_and_reports_json() {
         decompose_errors: true,
         ..DemOptions::default()
     };
-    let m = Matching::from_dem(&detector_error_model(&circuit, &opts).unwrap()).unwrap();
+    let m = matching_from_dem(&detector_error_model(&circuit, &opts).unwrap()).unwrap();
     let expected = sample_and_count_logical_errors(&m, &circuit, 20_000, 9, 1).unwrap();
     for threads in ["1", "4"] {
         let out = ok(

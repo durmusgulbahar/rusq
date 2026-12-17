@@ -1,6 +1,8 @@
 # rust_matching: the sparse blossom decoder as a standalone crate
 
-Date: 2026-12-17. Status: plan; no code has moved yet.
+Date: 2026-12-17. Status: **extracted** into its own repository,
+https://github.com/durmusgulbahar/rust_matching (private), first commit `617759b`. Rusq
+depends on it. Not published: `publish = false` until the test plan below is done.
 
 ## Decision
 - **Publish only the matching decoder first,** as its own crate, named `rust_matching`.
@@ -14,7 +16,37 @@ Date: 2026-12-17. Status: plan; no code has moved yet.
     12–46x slower than PyMatching. The `pymatching` crate is bindings to the C++ library,
     not a Rust implementation.
 
-## What it is today
+## Extraction (2026-12-17)
+- **The `rust_matching` repository holds:**
+  - the decoder: `src/lib.rs` (was `mod.rs`), `flooder.rs`, `mwpm.rs`, `search.rs`;
+  - `src/dem.rs`: Rusq's DEM types, `from_dem_str` and `flattened`, nothing else. The
+    crate has no dependencies;
+  - the tests that only need the decoder: exact against PyMatching (QEC, DEMs, graphs,
+    correlated) and brute force, plus a new `tests/dem.rs` for the parser (3 tests);
+  - the fixtures and their generators; Apache-2.0 `LICENSE`, `NOTICE` crediting PyMatching
+    (and Stim for the format); a README; CI on Linux, macOS, Windows and the MSRV (1.88).
+  - 21 tests in all, clippy and fmt clean.
+- **Rusq uses it** as a git dependency pinned to a commit (workspace `Cargo.toml`):
+  - `rusq_decode` re-exports `Matching` and `MergeStrategy`, and keeps
+    `rusq_decode::matching` as an alias of the crate.
+  - `to_matching_dem` copies a Rusq `Dem` into the crate's `Dem`, instruction for
+    instruction, so probabilities are not rounded.
+  - `matching_from_dem` and `matching_from_dem_with_correlations` take a Rusq DEM; they
+    replace `Matching::from_dem` at Rusq's call sites.
+  - The `Decoder` impl for `Matching` moved to `rusq_decode`.
+  - `.cargo/config.toml` sets `git-fetch-with-cli`, so cargo fetches the private
+    repository with git's own credentials.
+- **Rusq's matching tests stay:** they now run against the dependency, through the
+  conversion, and they also cover the sampling pipeline.
+- **Checks after the split:**
+  - workspace: 276 tests passed (286 before, minus the 10 unit tests that moved);
+  - Python: 41 tests passed;
+  - `rusq predict` at d=21 with 50k shots gave the same predictions byte for byte, at
+    2.0 s on one thread (2.38 s before the split, one run).
+- **Open:** Rusq's GitHub CI cannot fetch the private repository. Either
+  `rust_matching` becomes public, or the CI gets a token to read it.
+
+## What it was before the extraction
 `rusq_decode/src/matching/`, 2832 lines: a line-by-line Rust port of PyMatching 2.4's
 sparse blossom.
 
@@ -174,7 +206,6 @@ property check.
 - [ ] After release: a docs.rs check and a tagged GitHub release.
 
 ## Open questions for the user
-- **Where the crate lives:** in the Rusq repository (a workspace member), or in its own
-  repository. A repository of its own makes the crate independent of Rusq's rename.
+- **Where the crate lives:** decided 2026-12-17: its own repository, `rust_matching`.
 - **PyPI:** whether to also publish Python bindings of the standalone decoder, or keep
   Python for later.

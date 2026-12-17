@@ -8,7 +8,7 @@
 //! ```
 use rusq_decode::{
     BpMethod, BpOsd, BpOsdOptions, BpSchedule, Decoder, Matching, OsdMethod, RelayBp, RelayOptions,
-    StoppingCriterion,
+    StoppingCriterion, matching_from_dem, matching_from_dem_with_correlations,
 };
 use rusq_stab::{Circuit, DemOptions, detector_error_model};
 use std::time::Instant;
@@ -85,8 +85,8 @@ fn main() {
             )
             .unwrap(),
         ),
-        "matching" => Any::Matching(Matching::from_dem(&dem).unwrap()),
-        "matching_corr" => Any::Matching(Matching::from_dem_with_correlations(&dem).unwrap()),
+        "matching" => Any::Matching(matching_from_dem(&dem).unwrap()),
+        "matching_corr" => Any::Matching(matching_from_dem_with_correlations(&dem).unwrap()),
         other => panic!("unknown decoder {other}"),
     };
     let stats = circuit.stats();

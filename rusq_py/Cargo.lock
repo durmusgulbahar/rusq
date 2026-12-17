@@ -252,6 +252,7 @@ version = "0.1.0"
 dependencies = [
  "rand",
  "rusq_stab",
+ "rust_matching",
 ]
 
 [[package]]
@@ -267,6 +268,11 @@ dependencies = [
 [[package]]
 name = "rusq_stab"
 version = "0.1.0"
+
+[[package]]
+name = "rust_matching"
+version = "0.1.0"
+source = "git+https://github.com/durmusgulbahar/rust_matching?rev=617759bd79cd9689d2390af3da3d37c4bde193c3#617759bd79cd9689d2390af3da3d37c4bde193c3"
 
 [[package]]
 name = "rustc-hash"

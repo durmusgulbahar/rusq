@@ -4,7 +4,7 @@
 
 use rusq_decode::{
     BpMethod, BpOsd, BpOsdOptions, Decoder, Matching, OsdMethod, RelayBp, RelayOptions,
-    StoppingCriterion,
+    StoppingCriterion, matching_from_dem, matching_from_dem_with_correlations,
 };
 use rusq_stab::formats::{Format, Layout, ShotWriter, read_shots, rows_to_shots};
 use rusq_stab::{
@@ -292,9 +292,9 @@ fn build_decoder(a: &Args, dem: &Dem) -> Result<AnyDecoder, String> {
         "matching" | "matching_correlated" => {
             only(&[])?;
             let mut m = if name == "matching" {
-                Matching::from_dem(dem)?
+                matching_from_dem(dem)?
             } else {
-                Matching::from_dem_with_correlations(dem)?
+                matching_from_dem_with_correlations(dem)?
             };
             m.prepare()?;
             AnyDecoder::Matching(m)

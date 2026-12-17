@@ -30,6 +30,8 @@ rusq_algorithms = { path = "rusq_algorithms", version = "0.1.0" }
 rusq_providers  = { path = "rusq_providers", version = "0.1.0" }
 rusq_stab       = { path = "rusq_stab", version = "0.1.0" }
 rusq_decode     = { path = "rusq_decode", version = "0.1.0" }
+# The matching decoder lives in its own repository; pinned to a commit.
+rust_matching   = { git = "https://github.com/durmusgulbahar/rust_matching", rev = "617759bd79cd9689d2390af3da3d37c4bde193c3" }
 
 thiserror   = "2"
 ndarray     = "0.15"

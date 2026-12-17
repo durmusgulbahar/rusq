@@ -13,7 +13,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use rusq_decode::{
     Matching, MergeStrategy, count_logical_errors, count_logical_errors_parallel, decode_samples,
-    decode_samples_parallel, sample_and_count_logical_errors,
+    decode_samples_parallel, matching_from_dem, sample_and_count_logical_errors,
 };
 use rusq_stab::dem::OBSERVABLE_BIT;
 use rusq_stab::{
@@ -192,7 +192,7 @@ fn qec_shots_match_pymatching_exactly() {
             }
         }
         assert!(probabilities.next().is_none());
-        let mut m = Matching::from_dem(&rounded).unwrap();
+        let mut m = matching_from_dem(&rounded).unwrap();
         assert_eq!(m.num_detectors(), case.num_detectors, "{}", case.name);
         assert_eq!(m.num_observables(), case.num_observables, "{}", case.name);
         assert_eq!(m.ignored_hyperedges(), 0, "{}", case.name);
@@ -215,7 +215,7 @@ fn dem_shots_match_pymatching_exactly() {
     let fixture = load();
     let (mut shots, mut errors) = (0, 0);
     for case in &fixture.dems {
-        let built = Matching::from_dem(&to_dem(&case.instructions));
+        let built = matching_from_dem(&to_dem(&case.instructions));
         assert!(case.build_error.is_none(), "{}", case.name);
         let mut m = built.unwrap();
         assert_eq!(m.num_detectors(), case.num_detectors, "{}", case.name);
@@ -417,7 +417,7 @@ fn logical_error_rates_match_stim_and_pymatching() {
             ..DemOptions::default()
         };
         let dem = detector_error_model(&circuit, &opts).unwrap();
-        let mut m = Matching::from_dem(&dem).unwrap();
+        let mut m = matching_from_dem(&dem).unwrap();
         m.prepare().unwrap();
         let samples = sample_detectors(&circuit, shots, 4000 + i as u64).unwrap();
         let errors = count_logical_errors_parallel(&m, &samples, 4).unwrap();
@@ -441,7 +441,7 @@ fn batch_helpers_agree_with_single_shots() {
                 OBSERVABLE_INCLUDE(0) rec[-1]\nOBSERVABLE_INCLUDE(1) rec[-5]";
     let circuit = Circuit::from_stim_str(text).unwrap();
     let dem = detector_error_model(&circuit, &DemOptions::default()).unwrap();
-    let mut m = Matching::from_dem(&dem).unwrap();
+    let mut m = matching_from_dem(&dem).unwrap();
     let samples = sample_detectors(&circuit, 1000, 3).unwrap();
     let predictions = decode_samples(&mut m, &samples).unwrap();
     let mut errors = 0;
@@ -464,7 +464,7 @@ fn parallel_decoding_does_not_depend_on_threads() {
         decompose_errors: true,
         ..DemOptions::default()
     };
-    let mut m = Matching::from_dem(&detector_error_model(&circuit, &opts).unwrap()).unwrap();
+    let mut m = matching_from_dem(&detector_error_model(&circuit, &opts).unwrap()).unwrap();
     m.prepare().unwrap();
     let samples = sample_detectors(&circuit, 3001, 9).unwrap();
     let sequential = decode_samples(&mut m.clone(), &samples).unwrap();
@@ -496,7 +496,7 @@ fn parallel_and_streaming_sampling_give_the_same_shots() {
         decompose_errors: true,
         ..DemOptions::default()
     };
-    let mut m = Matching::from_dem(&detector_error_model(&circuit, &opts).unwrap()).unwrap();
+    let mut m = matching_from_dem(&detector_error_model(&circuit, &opts).unwrap()).unwrap();
     m.prepare().unwrap();
     for shots in [0, 1, 1000, 1024, 5000, 3 * 1024 + 7] {
         let full = sample_detectors(&circuit, shots, 21).unwrap();

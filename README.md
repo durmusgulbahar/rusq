@@ -104,7 +104,7 @@ rusq.estimate(c, 1_000_000, seed=1)   # sample + decode in Rust: {'errors': ...,
 | [`rusq_algorithms`](rusq_algorithms) | Ready-made algorithm circuits |
 | [`rusq_providers`](rusq_providers) | Local and cloud (IBM Quantum) execution backends |
 | [`rusq_stab`](rusq_stab) | Stabilizer / QEC layer: Stim-compatible `.stim` circuits, frame and tableau simulators, detector error models |
-| [`rusq_decode`](rusq_decode) | QEC decoders: minimum-weight perfect matching (a Rust port of PyMatching 2's sparse blossom) |
+| [`rusq_decode`](rusq_decode) | QEC decoders: minimum-weight perfect matching (a Rust port of PyMatching 2's sparse blossom, from its own crate [`rust_matching`](https://github.com/durmusgulbahar/rust_matching)) |
 | [`rusq_cli`](rusq_cli) | The `rusq` command line (QEC sampling, error models, decoding) and demos |
 | [`rusq_py`](rusq_py) | Python bindings of the QEC layer (`import rusq`; built with maturin, outside the workspace) |
 
