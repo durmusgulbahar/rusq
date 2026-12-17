@@ -1,0 +1,22 @@
+[package]
+name = "rusq_py"
+description = "Python bindings of Rusq's QEC layer (circuits, sampling, error models, decoders)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/durmusgulbahar/rusq"
+publish = false
+
+# Built by maturin, outside the main workspace so that `cargo test --workspace` does
+# not need Python.
+[workspace]
+
+[lib]
+name = "rusq"
+crate-type = ["cdylib"]
+
+[dependencies]
+rusq_stab = { path = "../rusq_stab" }
+rusq_decode = { path = "../rusq_decode" }
+pyo3 = "0.30"
+numpy = "0.30"

@@ -62,6 +62,25 @@ rusq count_mistakes --dem c.dem --in d.b8 --in_format b8 --obs_in o.b8 --obs_in_
 rusq estimate --in c.stim --shots 1000000 --seed 1     # sample + decode, prints JSON
 ```
 
+### Python
+
+Stim's and PyMatching's names, NumPy arrays, all cores (see
+[`rusq_py/tests/test_rusq.py`](rusq_py/tests/test_rusq.py)):
+
+```sh
+cd rusq_py && pip install maturin && maturin develop --release
+```
+
+```python
+import rusq
+c = rusq.Circuit.generated("surface_code:rotated_memory_z", distance=5, rounds=5,
+                           after_clifford_depolarization=0.001)
+dets, obs = c.compile_detector_sampler(seed=1).sample(100_000, separate_observables=True)
+m = rusq.Matching(c.detector_error_model(decompose_errors=True))  # or a stim.DetectorErrorModel
+errors = (m.decode_batch(dets) != obs).any(axis=1).sum()
+rusq.estimate(c, 1_000_000, seed=1)   # sample + decode in Rust: {'errors': ..., ...}
+```
+
 ## Features
 
 | Area | What you get |
@@ -87,6 +106,7 @@ rusq estimate --in c.stim --shots 1000000 --seed 1     # sample + decode, prints
 | [`rusq_stab`](rusq_stab) | Stabilizer / QEC layer: Stim-compatible `.stim` circuits, frame and tableau simulators, detector error models |
 | [`rusq_decode`](rusq_decode) | QEC decoders: minimum-weight perfect matching (a Rust port of PyMatching 2's sparse blossom) |
 | [`rusq_cli`](rusq_cli) | The `rusq` command line (QEC sampling, error models, decoding) and demos |
+| [`rusq_py`](rusq_py) | Python bindings of the QEC layer (`import rusq`; built with maturin, outside the workspace) |
 
 The design follows a compiler "hourglass": a user-facing builder API on top,
 a backend-agnostic IR in the middle, and pluggable backends (simulators,
@@ -99,6 +119,7 @@ cargo test --workspace                          # run all tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo run -p rusq_cli                           # run the demo binary
+(cd rusq_py && maturin develop --release) && python -m pytest rusq_py/tests   # Python bindings
 ```
 
 ## Roadmap

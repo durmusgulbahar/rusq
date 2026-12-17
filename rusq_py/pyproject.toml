@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "rusq"
+description = "Rusq QEC: Stim-compatible circuits and sampling, detector error models, matching / BP+OSD / Relay-BP decoders"
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+dynamic = ["version"]
+
+[tool.maturin]
+features = ["pyo3/extension-module"]

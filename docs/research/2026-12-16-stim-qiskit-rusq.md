@@ -502,7 +502,7 @@ Legend: ✅ done · 🟡 partial · ❌ missing.
 | S9 Compilation | ✅ best + FT passes | ❌ | 🟡 | frozen; QEC mapping later |
 | S10 Hardware / data | ✅ | 🟡 m2d | 🟡 | m2d after tableau |
 | S11 Visualization | ✅ | ✅ | 🟡 | `.stim` export |
-| S12 Interfaces | ✅ Py/C | ✅ Py/CLI/JS | 🟡 CLI+JSON | Python, agent layer |
+| S12 Interfaces | ✅ Py/C | ✅ Py/CLI/JS | 🟡 CLI+JSON, Python | agent layer |
 | S13 Reproducibility | 🟡 | 🟡 machine/version bound | 🟡 | seed-stable across machines and threads |
 
 ---
@@ -624,4 +624,8 @@ only Stim proves "same as Stim"; matching both is evidence of being right.
      do, byte for byte: `gen`, `sample`, `detect`, `analyze_errors`, `convert`,
      `predict` and `count_mistakes`. It adds `estimate` and `stats` (JSON) and `--json`
      reports. Sampling to b8 is 2.5x Stim on one thread (5.6x on 8); to `01` it is 20x.
+   - **Python bindings: done (2026-12-17).** `import rusq` uses Stim's and PyMatching's
+     names and NumPy arrays. It gives the same text, models and predictions as Stim,
+     PyMatching, `ldpc` and `relay-bp` (41 tests). Sampling is 3.4x Stim, and matching
+     4x PyMatching on 8 cores.
    - Qiskit: Sampler V2 / `BitArray` result conventions.

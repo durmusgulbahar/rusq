@@ -1,0 +1,234 @@
+"""The Python bindings against Stim, PyMatching, ldpc and relay-bp.
+
+Build and run from the repo root:
+    (cd rusq_py && VIRTUAL_ENV=../.venv ../.venv/bin/maturin develop --release)
+    .venv/bin/python -m pytest rusq_py/tests -q
+"""
+import numpy as np
+import pymatching
+import pytest
+import stim
+
+import rusq
+
+TASKS = [
+    ("surface_code:rotated_memory_z", 3, 3),
+    ("surface_code:rotated_memory_x", 5, 2),
+    ("surface_code:unrotated_memory_z", 3, 2),
+    ("repetition_code:memory", 7, 5),
+    ("color_code:memory_xyz", 5, 3),
+]
+NOISE = dict(after_clifford_depolarization=0.004, before_measure_flip_probability=0.003,
+             after_reset_flip_probability=0.002, before_round_data_depolarization=0.001)
+
+
+def both(task, d, r, **noise):
+    return (rusq.Circuit.generated(task, distance=d, rounds=r, **noise),
+            stim.Circuit.generated(task, distance=d, rounds=r, **noise))
+
+
+@pytest.mark.parametrize("task,d,r", TASKS)
+def test_generated_circuits_and_counts_match_stim(task, d, r):
+    ours, theirs = both(task, d, r, **NOISE)
+    assert str(ours) == str(theirs)
+    assert (ours.num_qubits, ours.num_measurements, ours.num_detectors, ours.num_observables) == (
+        theirs.num_qubits, theirs.num_measurements, theirs.num_detectors, theirs.num_observables)
+    # Parsing Stim's text gives the same circuit back.
+    assert str(rusq.Circuit(str(theirs))) == str(theirs)
+
+
+@pytest.mark.parametrize("task,d,r", TASKS)
+@pytest.mark.parametrize("opts", [{}, {"decompose_errors": True}, {"flatten_loops": True},
+                                  {"decompose_errors": True, "flatten_loops": True}])
+def test_detector_error_models_match_stim(task, d, r, opts):
+    ours, theirs = both(task, d, r, **NOISE)
+    if task.startswith("color") and opts.get("decompose_errors"):
+        with pytest.raises(ValueError, match="decompose"):
+            ours.detector_error_model(**opts)
+        return
+    dem = ours.detector_error_model(**opts)
+    expected = theirs.detector_error_model(**opts)
+    assert stim.DetectorErrorModel(str(dem)).approx_equals(expected, atol=1e-12)
+    assert (dem.num_detectors, dem.num_observables) == (expected.num_detectors, expected.num_observables)
+    # Stim's text parses to the same model up to rounding.
+    assert stim.DetectorErrorModel(str(rusq.DetectorErrorModel(str(expected)))).approx_equals(
+        expected, atol=1e-12)
+
+
+def test_approximate_disjoint_errors_threshold():
+    # A PAULI_CHANNEL_2 component of 0.6: approximated below a threshold of 1, refused at 0.5.
+    text = ("R 0 1\nPAULI_CHANNEL_2(0, 0, 0, 0.6, 0, 0, 0, 0, 0, 0, 0, 0, 0.1, 0, 0) 0 1\n"
+            "M 0 1\nDETECTOR rec[-1]\nDETECTOR rec[-2]\n")
+    dem = rusq.Circuit(text).detector_error_model(approximate_disjoint_errors=1)
+    expected = stim.Circuit(text).detector_error_model(approximate_disjoint_errors=1)
+    assert stim.DetectorErrorModel(str(dem)).approx_equals(expected, atol=1e-12)
+    with pytest.raises(ValueError, match="approximate_disjoint_errors"):
+        rusq.Circuit(text).detector_error_model(approximate_disjoint_errors=0.5)
+
+
+def test_noiseless_sampling_matches_stim_exactly():
+    text = "X 1 3\nH 4\nH 4\nCX 3 5\nM 0 1 2 3 4 5\nRX 7\nMX 7\nMPP Z0*Z1\nM !1\nDETECTOR rec[-1] rec[-2]\n"
+    ours = rusq.Circuit(text).compile_sampler(seed=1).sample(100)
+    theirs = stim.Circuit(text).compile_sampler(seed=1).sample(100)
+    assert ours.dtype == np.bool_ and np.array_equal(ours, theirs)
+    packed = rusq.Circuit(text).compile_sampler(seed=1).sample(100, bit_packed=True)
+    assert np.array_equal(packed, np.packbits(theirs, axis=1, bitorder="little"))
+
+
+def z_scores(a, b):
+    """Per-column z-scores of the difference of two Bernoulli sample means."""
+    pa, pb = a.mean(axis=0), b.mean(axis=0)
+    p = (pa + pb) / 2
+    se = np.sqrt(np.maximum(p * (1 - p), 1e-12) * (1 / len(a) + 1 / len(b)))
+    return np.abs(pa - pb) / se
+
+
+def test_detector_and_measurement_rates_match_stim():
+    ours, theirs = both("surface_code:rotated_memory_z", 3, 3, **NOISE)
+    shots = 200_000
+    d1, o1 = ours.compile_detector_sampler(seed=5).sample(shots, separate_observables=True)
+    d2, o2 = theirs.compile_detector_sampler(seed=5).sample(shots, separate_observables=True)
+    z = z_scores(np.hstack([d1, o1]), np.hstack([d2, o2]))
+    assert z.max() < 5, z.max()
+    # Pairs of detectors too: correlations, not only marginals.
+    pairs = [(i, j) for i in range(0, d1.shape[1], 3) for j in range(i + 1, d1.shape[1], 5)]
+    a = np.array([d1[:, i] & d1[:, j] for i, j in pairs]).T
+    b = np.array([d2[:, i] & d2[:, j] for i, j in pairs]).T
+    assert z_scores(a, b).max() < 5
+    m1 = ours.compile_sampler(seed=2).sample(100_000)
+    m2 = theirs.compile_sampler(seed=2).sample(100_000)
+    assert z_scores(m1, m2).max() < 5
+
+
+def test_sampler_seeds_shapes_and_layouts():
+    c = rusq.Circuit.generated("surface_code:rotated_memory_z", distance=3, rounds=3, **NOISE)
+    s1, s2 = c.compile_detector_sampler(seed=9), c.compile_detector_sampler(seed=9)
+    a1, a2 = s1.sample(3000), s2.sample(3000)
+    assert np.array_equal(a1, a2), "the same seed gives the same shots"
+    assert not np.array_equal(s1.sample(3000), a1), "the next call gives new shots"
+    dets, obs = c.compile_detector_sampler(seed=9).sample(3000, separate_observables=True)
+    assert np.array_equal(dets, a1)
+    assert dets.shape == (3000, c.num_detectors) and obs.shape == (3000, c.num_observables)
+    joined = c.compile_detector_sampler(seed=9).sample(3000, append_observables=True)
+    assert np.array_equal(joined, np.hstack([dets, obs]))
+    packed = c.compile_detector_sampler(seed=9).sample(3000, append_observables=True, bit_packed=True)
+    assert np.array_equal(packed, np.packbits(joined, axis=1, bitorder="little"))
+    assert c.compile_detector_sampler(seed=9).sample(0).shape == (0, c.num_detectors)
+
+
+@pytest.mark.parametrize("task,d,r", TASKS[:4])
+@pytest.mark.parametrize("correlations", [False, True])
+def test_matching_matches_pymatching(task, d, r, correlations):
+    ours, theirs = both(task, d, r, **NOISE)
+    dem = theirs.detector_error_model(decompose_errors=True)
+    pm = pymatching.Matching.from_detector_error_model(dem, enable_correlations=correlations)
+    dets, obs = theirs.compile_detector_sampler(seed=7).sample(20_000, separate_observables=True)
+    expected = pm.decode_batch(dets, enable_correlations=correlations)
+    m = rusq.Matching(ours.detector_error_model(decompose_errors=True), enable_correlations=correlations)
+    assert np.array_equal(m.decode_batch(dets), expected)
+    assert np.array_equal(m.decode_batch(dets, threads=1), expected)
+    # From Stim's model object and from text, bit-packed in and out, single shots.
+    m2 = rusq.Matching.from_detector_error_model(dem, enable_correlations=correlations)
+    packed = np.packbits(dets, axis=1, bitorder="little")
+    got = m2.decode_batch(packed, bit_packed_shots=True, bit_packed_predictions=True)
+    assert np.array_equal(got, np.packbits(expected, axis=1, bitorder="little"))
+    for i in range(0, 20_000, 997):
+        assert np.array_equal(m.decode(dets[i]), pm.decode(dets[i], enable_correlations=correlations))
+    assert (m.num_detectors, m.num_observables) == (pm.num_detectors, pm.num_fault_ids)
+
+
+def test_bposd_matches_ldpc():
+    from ldpc import BpOsdDecoder
+    from ldpc.ckt_noise.dem_matrices import detector_error_model_to_check_matrices
+    ours, theirs = both("color_code:memory_xyz", 5, 5, after_clifford_depolarization=0.003,
+                        before_measure_flip_probability=0.003, after_reset_flip_probability=0.003,
+                        before_round_data_depolarization=0.003)
+    dets, obs = theirs.compile_detector_sampler(seed=3).sample(400, separate_observables=True)
+    mats = detector_error_model_to_check_matrices(theirs.detector_error_model(),
+                                                  allow_undecomposed_hyperedges=True)
+    ref = BpOsdDecoder(mats.check_matrix, error_channel=list(mats.priors), max_iter=30,
+                       bp_method="minimum_sum", ms_scaling_factor=0.625, schedule="parallel",
+                       osd_method="osd_cs", osd_order=4)
+    d8 = dets.astype(np.uint8)
+    expected = np.array([mats.observables_matrix @ ref.decode(d8[i]) % 2 for i in range(len(d8))],
+                        dtype=np.uint8)
+    dec = rusq.BpOsdDecoder(ours.detector_error_model(), max_iter=30, ms_scaling_factor=0.625,
+                            osd_method="osd_cs", osd_order=4)
+    assert np.array_equal(dec.decode_batch(dets), expected)
+
+
+def relay_matrices(dem):
+    """Merged columns of a flat model, as Rusq's Relay-BP builds them."""
+    ids, cols, obs, priors = {}, [], [], []
+    for inst in dem.flattened():
+        if inst.type != "error":
+            continue
+        p = inst.args_copy()[0]
+        dets, o = set(), 0
+        for t in inst.targets_copy():
+            if t.is_relative_detector_id():
+                dets ^= {t.val}
+            elif t.is_logical_observable_id():
+                o ^= 1 << t.val
+        key = (tuple(sorted(dets)), o)
+        if key not in ids:
+            ids[key] = len(cols)
+            cols.append(list(key[0]))
+            obs.append(o)
+            priors.append(0.0)
+        q = priors[ids[key]]
+        priors[ids[key]] = q * (1 - p) + p * (1 - q)
+    return cols, obs, priors
+
+
+def test_relay_bp_matches_relay_bp():
+    import relay_bp
+    from scipy.sparse import csr_matrix
+    # Noisy, with few pre-iterations, so that the relay legs and their options matter.
+    noisy = {k: 0.008 for k in NOISE}
+    ours, theirs = both("surface_code:rotated_memory_z", 5, 5, **noisy)
+    dets, _ = theirs.compile_detector_sampler(seed=4).sample(400, separate_observables=True)
+    cols, col_obs, priors = relay_matrices(theirs.detector_error_model())
+    h = np.zeros((theirs.num_detectors, len(cols)), dtype=np.uint8)
+    a = np.zeros((theirs.num_observables, len(cols)), dtype=np.uint8)
+    for j, rows in enumerate(cols):
+        h[rows, j] = 1
+        a[0, j] = col_obs[j] & 1
+    opts = dict(gamma0=0.3, pre_iter=5, num_sets=12, set_max_iter=15, stop_nconv=3)
+    ref = relay_bp.RelayDecoderF64(csr_matrix(h), error_priors=np.array(priors), **opts)
+    runner = relay_bp.ObservableDecoderRunner(ref, csr_matrix(a))
+    expected = runner.decode_observables_batch(dets.astype(np.uint8)).astype(np.uint8)
+    dec = rusq.RelayBpDecoder(ours.detector_error_model(), **opts)
+    assert np.array_equal(dec.decode_batch(dets), expected)
+
+
+def test_estimate_counts_matching_errors():
+    ours, theirs = both("surface_code:rotated_memory_z", 3, 3, **NOISE)
+    r1 = rusq.estimate(ours, 50_000, seed=11)
+    r2 = rusq.estimate(ours, 50_000, seed=11, threads=1)
+    assert r1 == r2 and r1["shots"] == 50_000 and r1["seed"] == 11
+    assert r1["logical_error_rate"] == r1["errors"] / 50_000
+    # Close to PyMatching on Stim's samples (a different random stream).
+    pm = pymatching.Matching.from_detector_error_model(theirs.detector_error_model(decompose_errors=True))
+    dets, obs = theirs.compile_detector_sampler(seed=11).sample(50_000, separate_observables=True)
+    theirs_errors = int(np.any(pm.decode_batch(dets) != obs, axis=1).sum())
+    se = np.sqrt(r1["errors"] + theirs_errors)
+    assert abs(r1["errors"] - theirs_errors) < 5 * se, (r1["errors"], theirs_errors)
+
+
+def test_bad_input_raises_value_error():
+    with pytest.raises(ValueError, match="FOO"):
+        rusq.Circuit("FOO 0")
+    with pytest.raises(ValueError):
+        rusq.Circuit.generated("surface_code:nope", distance=3, rounds=1)
+    with pytest.raises(ValueError):
+        rusq.DetectorErrorModel("error(2) D0")
+    with pytest.raises(ValueError, match="osd_method"):
+        rusq.BpOsdDecoder("error(0.1) D0 L0", osd_method="magic")
+    m = rusq.Matching("error(0.1) D0 L0\nerror(0.1) D0 D1")
+    with pytest.raises(ValueError, match="detectors"):
+        m.decode_batch(np.zeros((3, 5), dtype=bool))
+    with pytest.raises(ValueError, match="detectors"):
+        m.decode(np.ones(4, dtype=bool))
+    assert np.array_equal(m.decode(np.array([1, 0], dtype=np.uint8)), [1])
+    assert m.decode_batch(np.zeros((0, 2), dtype=bool)).shape == (0, 1)

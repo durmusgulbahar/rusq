@@ -50,6 +50,12 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 - `rusq_stab::formats`: Stim's result formats (01, b8, r8, hits, dets, ptb64), byte for
   byte; `Dem::from_dem_str` parses `.dem` text.
 
+- `rusq_py`: Python bindings (`import rusq`): `Circuit` (`generated`,
+  `detector_error_model`, `compile_detector_sampler`, `compile_sampler`),
+  `DetectorErrorModel`, `Matching` (with correlations), `BpOsdDecoder`, `RelayBpDecoder`
+  (`decode`, `decode_batch`), `estimate`; NumPy arrays, Stim's and PyMatching's names,
+  work released from the GIL and spread over all cores.
+
 ### Changed
 - Frame simulator: vectorizable gate loops (NEON / SSE2 / AVX2 via the compiler), no
   per-measurement allocations, circuit checked once per run; sampling 1.5–1.6x faster,
