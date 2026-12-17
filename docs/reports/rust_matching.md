@@ -188,6 +188,26 @@ property check.
      with all-pairs shortest paths. This reaches about 16–18 events instead of 8 nodes.
    - Also cover boundary, negative weights and non-planar random graphs.
    - The oracle doesn't depend on PyMatching.
+
+   **Done 2026-12-17** (`tests/oracle.rs`, rust_matching `76a1338`):
+   - Floyd–Warshall keeps, for every pair of nodes, the shortest distance and the set of
+     observable masks of the shortest paths. A DP over subsets of the events pairs the
+     lowest event with another one or with the boundary. Negative edges are taken first,
+     as in any minimum T-join.
+   - Random non-planar graphs of 10–60 nodes, with boundary edges, boundary nodes (30%
+     of graphs) and negative edges (half of the graphs).
+   - 9027 shots, of which 1437 have 14–18 events, 1014 have no correction and 1588 have
+     several optimal observable masks.
+   - Checked: the exact weight, the observables among the optimal ones, and failure
+     exactly when no correction exists.
+   - The oracle itself agrees with edge-subset enumeration on 300 small graphs.
+   - Sabotage: 4 planted bugs (late boundary collision, blossom shattering parity,
+     shattering offset, a negative edge flipping one end) were all caught.
+     - Rounding collision times up is an equivalent mutant: with a debug assertion, no
+       collision time was ever odd in any test.
+     - A change to `merge_weights` is outside this test (no parallel edges here); the
+       fuzzer covers it.
+   - Takes 6 s in release, 160 s in debug; CI runs it in release.
 3. **Property tests** on random graphs and syndromes:
    - the solution's edges explain the syndrome;
    - the reported weight is the sum of the edges' weights;
