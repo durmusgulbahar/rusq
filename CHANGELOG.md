@@ -27,6 +27,9 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 - `rusq_decode::Matching`: correlated two-pass matching
   (`from_dem_with_correlations`, `decode_correlated`) and decoding to edges
   (`decode_to_edges`), bit-identical to PyMatching 2.4.
+- `rusq_stab` leakage: `I_ERROR[LEAK](p)` / `I_ERROR[SEEP](p)` in the frame simulator
+  (leaked qubits read at random, depolarize 2q-gate partners, reset clears them);
+  `FrameSim::leaked`, `leaked_count`; `examples/leakage_memory.rs`.
 - `QuantumCircuit::validate()` and `Gate::qubits()`; `RusqError::DuplicateQubit`.
   Simulators, QASM export, the router and the IBM provider reject invalid circuits
   with a clear message.

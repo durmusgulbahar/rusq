@@ -34,8 +34,8 @@ pub use codes::{Noise, generate};
 pub use css::CssCode;
 pub use dem::{Dem, DemInstruction, DemOptions, detector_error_model};
 pub use frame::{
-    BATCH_SHOTS, DetectorSamples, FrameSim, sample_detectors, sample_detectors_parallel,
-    sample_detectors_range,
+    BATCH_SHOTS, DetectorSamples, FrameSim, Leakage, leakage, sample_detectors,
+    sample_detectors_parallel, sample_detectors_range,
 };
 pub use gates::Gate;
 pub use tableau::{MeasurementSamples, TableauSim, reference_sample, sample_measurements};

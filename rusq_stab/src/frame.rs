@@ -13,6 +13,21 @@
 //! it at random makes later non-deterministic measurements come out random, as
 //! they should. Turning it off (`randomize = false`) makes runs deterministic,
 //! which the tests use to compare with Stim bit for bit.
+//!
+//! Leakage (not in Stim or Aer): a qubit can leave the qubit subspace. It is written
+//! with Stim's tagged no-op noise, so circuits stay valid Stim (Stim, and Rusq's DEM,
+//! ignore it): `I_ERROR[LEAK](p) q...` leaks each qubit with probability `p`, and
+//! `I_ERROR[SEEP](p) q...` returns each leaked qubit with probability `p`, in a fully
+//! mixed state (a uniformly random Pauli frame). While a qubit is leaked:
+//! - measuring it gives a uniformly random result (also in MPP/MXX/... products);
+//! - a two-qubit gate with it fully depolarizes its partner (uniformly random frame);
+//! - resets (R/RX/RY and the reset of MR/MRX/MRY) return it, reset as usual;
+//! - its frame is meaningless; one-qubit gates and noise on it change nothing that is
+//!   later observed. Leakage does not move between qubits.
+//!
+//! One extra row per qubit (`leak`) holds the leaked flag of every shot, allocated at
+//! the first leakage instruction: circuits without leakage cost nothing more and draw
+//! the same random numbers as before.
 
 // Word loops index several rows of the same buffers at once; iterators would obscure that.
 #![allow(clippy::needless_range_loop)]
@@ -40,6 +55,8 @@ pub struct FrameSim {
     obs: Vec<u64>,
     /// Per shot: whether an error of the current E / ELSE_CORRELATED_ERROR chain happened.
     chain: Vec<u64>,
+    /// Leaked flags, one row per qubit like `x`/`z`; empty until the first leakage.
+    leak: Vec<u64>,
     rng: Rng,
     randomize: bool,
 }
@@ -71,6 +88,7 @@ impl FrameSim {
             det_count: 0,
             obs: vec![0; num_observables * words],
             chain: vec![0; words],
+            leak: Vec::new(),
             rng,
             randomize,
         };
@@ -130,6 +148,22 @@ impl FrameSim {
         &self.rec[row * self.words..(row + 1) * self.words]
     }
 
+    /// Whether qubit `q` is leaked in `shot`.
+    pub fn leaked(&self, shot: usize, q: usize) -> bool {
+        !self.leak.is_empty() && (self.leak[q * self.words + shot / 64] >> (shot % 64)) & 1 == 1
+    }
+
+    /// Number of shots in which qubit `q` is leaked.
+    pub fn leaked_count(&self, q: usize) -> u64 {
+        if self.leak.is_empty() {
+            return 0;
+        }
+        self.leak[self.row(q)]
+            .iter()
+            .map(|w| w.count_ones() as u64)
+            .sum()
+    }
+
     pub fn num_measurements(&self) -> u64 {
         self.rec_count
     }
@@ -159,6 +193,7 @@ impl FrameSim {
         if let Some(issue) = circuit.check().into_iter().next() {
             return Err(format!("line {}: {}", issue.line, issue.message));
         }
+        check_leakage(circuit)?;
         let s = circuit.stats();
         if s.num_qubits as usize > self.num_qubits
             || s.max_lookback as usize > self.rec_cap
@@ -197,6 +232,39 @@ impl FrameSim {
         let t = inst.targets;
         let p = inst.args.first().copied().unwrap_or(0.0);
         match inst.gate {
+            IError if leakage(inst) == Some(Leakage::Leak) => {
+                if self.leak.is_empty() {
+                    self.leak = vec![0; self.num_qubits * self.words];
+                }
+                let shots = self.shots;
+                let mut hits = Vec::new();
+                self.rng.for_each_hit(p, t.len() * shots, |k| hits.push(k));
+                for k in hits {
+                    let (q, s) = (t[k / shots].value() as usize, k % shots);
+                    self.leak[q * self.words + s / 64] |= 1 << (s % 64);
+                }
+            }
+            IError if leakage(inst) == Some(Leakage::Seep) => {
+                // Only leaked qubits can seep: one draw per leaked qubit and shot.
+                if self.leak.is_empty() {
+                    return;
+                }
+                for target in t {
+                    let q = target.value() as usize;
+                    for w in 0..self.words {
+                        let mut m = self.leak[q * self.words + w];
+                        while m != 0 {
+                            let bit = m.trailing_zeros() as usize;
+                            m &= m - 1;
+                            if self.rng.next_f64() < p {
+                                self.leak[q * self.words + w] &= !(1 << bit);
+                                let r = self.rng.next_u64();
+                                self.set_frame(w * 64 + bit, q, r & 1 == 1, r & 2 == 2);
+                            }
+                        }
+                    }
+                }
+            }
             // No effect on frames.
             Tick | QubitCoords | ShiftCoords | I | X | Y | Z | Ii | IError | IiError => {}
 
@@ -231,6 +299,7 @@ impl FrameSim {
                             .map(|w| self.x[r.start + w] ^ self.z[r.start + w])
                             .collect(),
                     };
+                    let result = self.randomize_leaked(&[q], result);
                     self.push_result(result, p);
                     match inst.gate {
                         M => self.randomize_component(q, false, true),
@@ -251,6 +320,12 @@ impl FrameSim {
             Mpp | Mxx | Myy | Mzz => {
                 for product in pauli_products(inst.gate, t) {
                     let result = self.anticommutation(&product);
+                    let qubits: Vec<usize> = product
+                        .iter()
+                        .filter(|t| !t.is_combiner())
+                        .map(|t| t.value() as usize)
+                        .collect();
+                    let result = self.randomize_leaked(&qubits, result);
                     self.push_result(result, p);
                     if self.randomize {
                         let r = self.random_row();
@@ -388,6 +463,41 @@ impl FrameSim {
             self.x[rb + w] = o[2];
             self.z[rb + w] = o[3];
         }
+        if !self.leak.is_empty() {
+            self.depolarize_leak_partners(a, b);
+        }
+    }
+
+    /// After a two-qubit gate: a qubit whose partner is leaked (and it is not) gets a
+    /// uniformly random frame.
+    fn depolarize_leak_partners(&mut self, a: usize, b: usize) {
+        let (ra, rb) = (self.row(a).start, self.row(b).start);
+        for w in 0..self.words {
+            let (la, lb) = (self.leak[ra + w], self.leak[rb + w]);
+            for (r, mask) in [(ra, lb & !la), (rb, la & !lb)] {
+                if mask != 0 {
+                    self.x[r + w] ^= self.rng.next_u64() & mask;
+                    self.z[r + w] ^= self.rng.next_u64() & mask;
+                }
+            }
+        }
+    }
+
+    /// A measurement result with uniformly random bits in the shots where any of the
+    /// measured qubits is leaked.
+    fn randomize_leaked(&mut self, qubits: &[usize], mut result: Vec<u64>) -> Vec<u64> {
+        if self.leak.is_empty() {
+            return result;
+        }
+        for w in 0..self.words {
+            let mask = qubits
+                .iter()
+                .fold(0, |m, &q| m | self.leak[q * self.words + w]);
+            if mask != 0 {
+                result[w] ^= self.rng.next_u64() & mask;
+            }
+        }
+        result
     }
 
     /// CX/CY/CZ/XCZ/YCZ pairs where a measurement record or sweep bit is involved.
@@ -503,6 +613,9 @@ impl FrameSim {
     /// gauge component is randomized (kept when randomization is off).
     fn reset(&mut self, q: usize, gate: Gate) {
         let r = self.row(q);
+        if !self.leak.is_empty() {
+            self.leak[r.clone()].iter_mut().for_each(|w| *w = 0);
+        }
         let rand = if self.randomize {
             Some(self.random_row())
         } else {
@@ -564,6 +677,49 @@ impl FrameSim {
             self.z[w] ^= 1 << b;
         }
     }
+}
+
+/// The leakage instructions (see the module documentation).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leakage {
+    /// `I_ERROR[LEAK](p)`: each qubit leaks with probability `p`.
+    Leak,
+    /// `I_ERROR[SEEP](p)`: each leaked qubit returns with probability `p`.
+    Seep,
+}
+
+/// Which leakage instruction `inst` is, if any (tags are matched ignoring ASCII case).
+pub fn leakage(inst: &Instruction<'_>) -> Option<Leakage> {
+    if inst.gate != Gate::IError {
+        return None;
+    }
+    if inst.tag.eq_ignore_ascii_case("LEAK") {
+        Some(Leakage::Leak)
+    } else if inst.tag.eq_ignore_ascii_case("SEEP") {
+        Some(Leakage::Seep)
+    } else {
+        None
+    }
+}
+
+/// Leakage instructions take one probability.
+fn check_leakage(circuit: &Circuit) -> Result<(), String> {
+    for item in circuit.items() {
+        match item {
+            Item::Instruction(inst) => {
+                if leakage(&inst).is_some()
+                    && !(inst.args.len() == 1 && (0.0..=1.0).contains(&inst.args[0]))
+                {
+                    return Err(format!(
+                        "line {}: I_ERROR[{}] takes one probability",
+                        inst.line, inst.tag
+                    ));
+                }
+            }
+            Item::Repeat { body, .. } => check_leakage(body)?,
+        }
+    }
+    Ok(())
 }
 
 /// Index of the disjoint outcome that `u` (in `[0, sum)`) falls into.

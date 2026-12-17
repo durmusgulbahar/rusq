@@ -13,6 +13,8 @@ use rusq_decode::{
 use rusq_stab::{Circuit, DemOptions, detector_error_model};
 use std::time::Instant;
 
+// Cloned once per thread: the size of the variants does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 enum Any {
     BpOsd(BpOsd),

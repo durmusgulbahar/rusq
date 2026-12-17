@@ -609,7 +609,12 @@ only Stim proves "same as Stim"; matching both is evidence of being right.
    - **Correlated matching: done.** Port of PyMatching 2.4 `enable_correlations` and
      `decode_to_edges_array`, bit-identical on 13,260 shots. On surface codes it gives
      28–57% fewer logical errors at about 2.6x the time, and it runs on threads.
-   - **Next:** leakage.
+   - **Leakage: done.** `I_ERROR[LEAK](p)` and `I_ERROR[SEEP](p)` (Stim-readable
+     tags), one leak row per qubit in the frame simulator. Leaked qubits read at random,
+     depolarize their 2q-gate partners, and are cleared by resets. Checked against an
+     exact branching oracle (60 random circuits), with 17/17 sabotages caught. It costs
+     1.0–2.7x the sampling time. Leakage-aware decoding is open.
+   - **Step 7 is complete.**
    - Qiskit: gross / bivariate-bicycle code targets (MIR, `Target`).
 8. CLI + JSON; Python bindings; later the agent layer.
    - Qiskit: Sampler V2 / `BitArray` result conventions.
