@@ -61,8 +61,27 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/relay.json");
+    load("relay.json")
+}
+
+fn load(name: &str) -> Fixture {
+    let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The fixtures of the decoder runs on this platform.
+///
+/// `relay.json` comes from relay-bp on macOS arm64. Relay-BP iterates for hundreds of
+/// steps and amplifies the last bit of `ln` (the log prior ratios), and x86-64 glibc's
+/// `ln` differs from macOS's in the last bit for some priors. So relay-bp itself decides
+/// differently on Linux x86-64. `relay_linux_x86_64.json` holds its matrix cases from
+/// there: the same generator run in Docker (linux/amd64).
+fn platform_fixture() -> Fixture {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        load("relay_linux_x86_64.json")
+    } else {
+        fixture()
+    }
 }
 
 /// `relay_bp.RelayDecoderF64` keyword arguments as [`RelayOptions`].
@@ -134,7 +153,7 @@ fn value(v: &Value) -> f64 {
 
 #[test]
 fn relay_matches_relay_bp_bit_for_bit() {
-    let fixture = fixture();
+    let fixture = platform_fixture();
     let (mut shots, mut not_converged, mut multi_set, mut failures) = (0, 0, 0, Vec::new());
     for c in &fixture.matrices {
         let opts = options(&c.options);
