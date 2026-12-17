@@ -347,6 +347,18 @@ property check.
    - Criterion benchmarks on surface codes, d = 5 to 21;
    - a script that compares with PyMatching on the same machine.
 
+   **Done 2026-12-17** (rust_matching `e5af1b7`):
+   - **`benches/decode.rs`:** Criterion benchmarks of plain and correlated decoding,
+     d = 5 to 21, and of loading. The models are rotated surface code memory
+     experiments made by `benches/data/gen_dems.py` with Stim, stored gzipped (750 KB).
+     Shots are sampled in Rust with a fixed seed.
+   - **`benches/compare_pymatching.py`:** Stim samples the shots, both decoders decode
+     the same shots, and the script checks that predictions are identical and prints
+     the time per shot. All 14 rows are identical.
+   - **Speed (Apple M3):** rust_matching is 5–26% faster at p = 0.001 (correlated d=21:
+     58 vs 79 µs/shot). At high noise it is within 8%: plain d=9 at p=0.01 is 8% slower,
+     d=21 at p=0.005 1% slower.
+
 ## Crate design
 - **Name:** `rust_matching`. Library name `rust_matching`, so code says
   `use rust_matching::Matching`.
@@ -378,19 +390,23 @@ property check.
 - **Versioning:** 0.x until the API settles. Semver from then on, with a CHANGELOG.
 
 ## Publication checklist
-- [ ] Tests 1–7 above done and green; sabotage round reported.
-- [ ] The crate extracted (`rust_matching/` in the repo or its own repo); Rusq switched
-      to it; all Rusq tests still green.
-- [ ] `LICENSE-APACHE`, `NOTICE`, README, CHANGELOG, rustdoc, examples.
-- [ ] CI green on Linux, macOS and Windows; MSRV set.
-- [ ] Branches merged and pushed, so the crate's `repository` link shows the code. Needs
-      the user's approval.
-- [ ] `cargo publish --dry-run` clean, package under 10 MB.
+- [x] Tests 1–9 above done and green; sabotage rounds reported (2026-12-17).
+- [x] The crate extracted into its own repository; Rusq switched to it; all Rusq tests
+      still green.
+- [x] LICENSE, NOTICE, README, CHANGELOG, rustdoc (every public item, `missing_docs`
+      enforced, built in CI with `-D warnings`), examples.
+- [x] CI green on Linux, macOS and Windows; MSRV 1.88 set and tested. (macOS runners
+      sometimes never start, from GitHub capacity limits; a rerun passes.)
+- [x] Pushed to the public repository, so the crate's `repository` link shows the code.
+- [x] Package check: `cargo package` builds the 54 KB package on its own, and its 26
+      tests pass. `cargo publish --dry-run` itself waits for `publish = false` to be
+      removed, at release time.
 - [ ] The user runs `cargo login` and approves `cargo publish`. Only the user's account
       publishes, and the token never passes through Claude.
 - [ ] After release: a docs.rs check and a tagged GitHub release.
 
 ## Open questions for the user
 - **Where the crate lives:** decided 2026-12-17: its own repository, `rust_matching`.
-- **PyPI:** whether to also publish Python bindings of the standalone decoder, or keep
-  Python for later.
+- **PyPI:** decided 2026-12-17: no separate Python package. Python users have
+  PyMatching, and Rusq's Python package already uses rust_matching; the hang fix can
+  go upstream instead.
