@@ -359,6 +359,27 @@ property check.
      58 vs 79 µs/shot). At high noise it is within 8%: plain d=9 at p=0.01 is 8% slower,
      d=21 at p=0.005 1% slower.
 
+   **Detailed benchmark, 2026-12-17** (rust_matching `6fd2300`, `benches/detailed.py`;
+   reports in `benches/results`):
+   - **What it covers:** three platforms (Apple M3, Linux x86-64 and Linux ARM64 GitHub
+     runners); rotated surface code d 5–25 × p 0.0005–0.01, unrotated surface code, and
+     repetition code up to d = 401 (160,800 detectors); plain and correlated decoding.
+     That is 84 measurements per platform, each the median of 5 repeats. Predictions
+     were identical in all 252.
+   - **Speed** (geometric mean of rust_matching / PyMatching time): M3 0.86, x86-64
+     0.83, ARM64 0.69. The best rows, on large or correlated models, are 0.37–0.57.
+     Plain decoding at p ≥ 0.005 is about even, up to 9% slower in some rows. That is a
+     place to look for speed later.
+   - **Resources:** load time 0.36–0.46× PyMatching's, peak memory 0.48–0.52× (rotated
+     d=25 correlated: 129 MB against 294 MB).
+   - **Latency** (rust_matching only): rotated d=25, p=0.001, plain: p50 36.5 µs, p99
+     52 µs, max 126 µs.
+   - **Threads:** about 1.95× at 2 threads; near-linear up to the physical core count
+     (the x86 runner has 2 cores with SMT, the ARM runner 4).
+   - **Found while measuring:** on Linux, `ru_maxrss` from `wait4` carries the parent's
+     peak over across `exec`, so both decoders first showed the Python parent's memory.
+     Each process now reports its own `VmHWM`.
+
 ## Crate design
 - **Name:** `rust_matching`. Library name `rust_matching`, so code says
   `use rust_matching::Matching`.
