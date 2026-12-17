@@ -251,7 +251,8 @@ fn graph_shots_match_pymatching_exactly() {
     for case in &fixture.graphs {
         let mut m = Matching::new();
         for op in &case.ops {
-            let p = Some(op.probability);
+            // PyMatching marks an unknown probability with -1.
+            let p = Some(op.probability).filter(|&p| p >= 0.0);
             let s = strategy(&op.strategy);
             let r = if op.kind == "boundary" {
                 m.add_boundary_edge(op.u, &op.observables, op.weight, p, s)

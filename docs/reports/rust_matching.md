@@ -251,6 +251,39 @@ property check.
    - more than 64 observables.
 
    Each must return an `Err` with a message, never panic or loop.
+
+   **Done 2026-12-17** (`tests/bad_input.rs`, rust_matching `4371b69`):
+   - A probe of 40 bad inputs found these accepted silently, or hanging:
+     - NaN weights (decoded to weight 0);
+     - probabilities outside [0, 1] on edges;
+     - `add_edge(0, usize::MAX)` (read as a boundary edge);
+     - node indices above `u32` (truncated, or minutes of allocation);
+     - an observable index of `usize::MAX` (overflow);
+     - DEM probabilities NaN, negative, above 1 or infinite when built in code (an edge
+       dropped or a NaN weight);
+     - `D18446744073709551615` (it equals the separator) and ids ≥ 2^63 (the observable
+       bit);
+     - a huge `shift_detectors` (wrapped);
+     - `repeat 10^12` (the process ran out of memory and was killed).
+   - **Fixed:**
+     - node indices are limited to `MAX_NODE_INDEX` (2^32 − 2), since the decoder stores
+       them as `u32`;
+     - NaN weights and probabilities outside [0, 1] are refused;
+     - counts use saturating or checked arithmetic, and the shift is checked;
+     - the parser refuses ids ≥ 2^63;
+     - `repeat` blocks are walked instead of expanded in memory, and models expanding to
+       more than 2^32 − 1 instructions are refused;
+     - clearer messages: the probability error says so, and boundary edges print as
+       "boundary".
+   - Where PyMatching accepts these silently (NaN weights, probability 2 read as
+     "unknown"), rust_matching now returns an error.
+   - The test: 4 groups, each case on its own thread with a 10 s limit and panics
+     caught. Every case must return an error with the expected message, and the decoder
+     must stay usable after one. It also passes in debug, with overflow checks on.
+   - Sabotage: 5 of 5 caught. Without the expansion limit the case hits the 10 s limit.
+   - Fixture tests map PyMatching's −1 ("unknown probability") to `None`.
+   - Rusq pins `4371b69`: 276 workspace and 41 Python tests pass, `predict` gives the
+     same predictions at the same speed.
 5. **Fuzzing for crashes:** `cargo-fuzz` targets for the DEM parser, graph building and
    decoding. Run them for hours before 0.1.0, and keep the corpus.
 6. **Regression corpus:** every bug found by 1–5 becomes a fixture.
