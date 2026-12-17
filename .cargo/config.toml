@@ -1,3 +1,0 @@
-# rust_matching is fetched from GitHub with git's own credentials (private repository).
-[net]
-git-fetch-with-cli = true

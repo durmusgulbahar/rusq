@@ -1,7 +1,8 @@
 # rust_matching: the sparse blossom decoder as a standalone crate
 
 Date: 2026-12-17. Status: **extracted** into its own repository,
-https://github.com/durmusgulbahar/rust_matching (private), first commit `617759b`. Rusq
+https://github.com/durmusgulbahar/rust_matching (public since 2026-12-17), first commit
+`617759b`. Rusq
 depends on it. Not published: `publish = false` until the test plan below is done.
 
 ## Decision
@@ -34,8 +35,6 @@ depends on it. Not published: `publish = false` until the test plan below is don
   - `matching_from_dem` and `matching_from_dem_with_correlations` take a Rusq DEM; they
     replace `Matching::from_dem` at Rusq's call sites.
   - The `Decoder` impl for `Matching` moved to `rusq_decode`.
-  - `.cargo/config.toml` sets `git-fetch-with-cli`, so cargo fetches the private
-    repository with git's own credentials.
 - **Rusq's matching tests stay:** they now run against the dependency, through the
   conversion, and they also cover the sampling pipeline.
 - **Checks after the split:**
@@ -43,8 +42,8 @@ depends on it. Not published: `publish = false` until the test plan below is don
   - Python: 41 tests passed;
   - `rusq predict` at d=21 with 50k shots gave the same predictions byte for byte, at
     2.0 s on one thread (2.38 s before the split, one run).
-- **Open:** Rusq's GitHub CI cannot fetch the private repository. Either
-  `rust_matching` becomes public, or the CI gets a token to read it.
+- **CI:** Rusq's CI could not fetch the repository while it was private. The user made it
+  public, so cargo fetches it with no credentials (checked with an empty `CARGO_HOME`).
 
 ## What it was before the extraction
 `rusq_decode/src/matching/`, 2832 lines: a line-by-line Rust port of PyMatching 2.4's
@@ -115,6 +114,55 @@ Also from earlier work:
 - The CLI and the Python bindings are checked against PyMatching's command line and
   Python API.
 
+## Differential fuzzing results (2026-12-17)
+- **Harness:**
+  - `examples/diff_pymatching.rs` reads cases as JSON lines.
+  - `fuzz/diff_pymatching.py` generates them with a seed and builds each in PyMatching
+    2.4.
+  - Three families:
+    - Stim QEC circuits: random code, distance, rounds and noise, with `repeat` blocks;
+      half loaded with correlations.
+    - Random DEMs: up to 200 detectors and 64 observables, probabilities above, at and
+      far below 0.5, hyperedges, separators, shifts, `repeat`. Half decomposed; most of
+      those loaded with correlations.
+    - Random graphs: up to 300 nodes; integral, float, log-likelihood and extreme
+      weights (around 2^24 − 1, above it, 1e-9); every merge strategy; boundary nodes;
+      observables up to 63.
+  - Compared on every shot:
+    - prediction and weight, as exact doubles;
+    - solution edges, in PyMatching's order;
+    - correlated prediction, weight and edges;
+    - refusals of models, edges and unmatchable syndromes.
+- **Bug in the first version of the harness:** it fed rust_matching the raw DEM text
+  (17 digits), while PyMatching reads Stim's 16-digit printing. Fixed: both now read
+  Stim's text.
+- **Finding: PyMatching is not the same on every platform.**
+  - Its macOS arm64 wheel is built with clang, which fuses
+    `p_new * (1 - p_old) + p_old * (1 - p_new)` into `fma(p_new, 1 - p_old, p_old * (1 - p_new))`
+    when parallel errors merge. Checked on four merged edges: the fused formula
+    reproduces PyMatching's probabilities, the plain one does not.
+  - The merged probabilities feed correlated matching's implied weights and the
+    normalising constant, so a solution weight can differ in the last bits.
+  - PyMatching's Linux x86-64 wheel does not fuse. On the same case its probabilities
+    and both weights equal rust_matching's bit for bit (Docker, linux/amd64).
+  - rust_matching is unchanged. Rust never fuses, so it gives the same results on every
+    platform, and they are Linux x86-64 PyMatching's.
+  - On macOS arm64 the harness counts weights within 8 ulps, with everything else equal,
+    as "fma" rather than failures. About 1 in 2000 QEC cases has one.
+- **Results:**
+  - **Linux x86-64**, exact: 20,000 cases, 659,000 shots, no difference.
+  - **macOS arm64:** 12,300 cases. No difference apart from 146 fma-only weights.
+  - **Sabotage**, 5 bugs planted in the decoder, 300 cases each; every one caught:
+
+    | planted bug | failing cases |
+    |---|---|
+    | boundary tie-break | 5 |
+    | normalising constant off by one | 277 |
+    | implied-weight cap 0.45 | 64 |
+    | sign dropped in `merge_weights` | 74 |
+    | edge order reversed | 288 |
+- **CI:** the rust_matching CI runs 1500 new cases on every push, on Linux x86-64.
+
 ## Detailed test plan (before publishing)
 Each item names its oracle. A test without an independent oracle only counts as a
 property check.
@@ -132,6 +180,9 @@ property check.
 
    Aim for about 10k graphs × many syndromes, all identical to PyMatching. Reproducible
    with a seed, fixtures kept small or generated on demand.
+
+   **Done 2026-12-17** (`fuzz/diff_pymatching.py` in the rust_matching repository; see
+   "Differential fuzzing results" below).
 2. **Wider brute-force oracle.**
    - Exact minimum weight by dynamic programming over subsets of the detection events,
      with all-pairs shortest paths. This reaches about 16–18 events instead of 8 nodes.
