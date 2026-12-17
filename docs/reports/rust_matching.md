@@ -297,7 +297,7 @@ property check.
      - `graph`: graphs edge by edge (any weights, probabilities, observables, merge
        strategies, boundary nodes, huge node ids).
    - Whatever loads is decoded with all four decoding functions. Valid but large models
-     (above 2,000 nodes or 10^6 load steps) are loaded but not decoded: their cost is
+     (above 500 nodes or 10^6 load steps) are loaded but not decoded: their cost is
      by design.
    - About 2 hours of CPU in five rounds; dem_text ran about 50 million times, graph
      about 8 million.
@@ -329,7 +329,7 @@ property check.
      - 50,000 nodes: 3.6 s per decode (PyMatching: 6.6 s), ×4 per doubling;
      - 13,372 nodes: 32 s (PyMatching: 40 s), the same answer.
 
-     The fuzzer decodes models up to 2,000 nodes.
+     The fuzzer decodes models up to 500 nodes, with 30 s per input on CI.
    - **False alarms:** timeouts on tiny inputs while three ASan fuzzers saturated the
      machine. Replayed alone, they run in 1 ms.
    - **Regression corpus:**
