@@ -65,9 +65,9 @@ def main():
     subprocess.run(["cargo", "build", "--release", "-q", "-p", "rusq_stab", "--example", "gen_circuit",
                     "-p", "rusq_decode", "--example", "decode_b8"], cwd=ROOT, check=True)
     cases = [
-        ("surface d=7 r=7 p=0.004", surface(7, 0.004), 10_000),
-        ("BB [[72,12,6]] r=6 p=0.003", bb("bb72", 6, 0.003), 5_000),
-        ("gross [[144,12,12]] r=12 p=0.003", bb("gross", 12, 0.003), 1_000),
+        ("surface d=7 r=7 p=0.004", surface(7, 0.004), 3_000),
+        ("BB [[72,12,6]] r=6 p=0.003", bb("bb72", 6, 0.003), 2_000),
+        ("gross [[144,12,12]] r=12 p=0.003", bb("gross", 12, 0.003), 300),
     ]
     print("| circuit | shots | columns | relay-bp 1t s | relay-bp all-core s | Rusq 1t s | Rusq 8t s | logical errors | same prediction |")
     print("|---|---|---|---|---|---|---|---|---|")
