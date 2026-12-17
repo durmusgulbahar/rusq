@@ -103,7 +103,6 @@ impl Queue {
             len: 0,
         }
     }
-    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -164,6 +163,12 @@ pub(crate) struct Tracker {
 }
 
 impl Tracker {
+    pub const EMPTY: Tracker = Tracker {
+        desired_time: 0,
+        queued_time: 0,
+        has_desired: false,
+        has_queued: false,
+    };
     pub fn set_desired(&mut self, ev: Event, queue: &mut Queue) {
         self.has_desired = true;
         self.desired_time = ev.time;
@@ -249,12 +254,7 @@ impl Node {
         reached_from_source: NONE,
         observables_crossed: 0,
         radius_of_arrival: 0,
-        tracker: Tracker {
-            desired_time: 0,
-            queued_time: 0,
-            has_desired: false,
-            has_queued: false,
-        },
+        tracker: Tracker::EMPTY,
     };
 }
 
@@ -343,6 +343,11 @@ pub(crate) struct Solver {
     scratch_regions: Vec<u32>,
     pub scratch_path: Vec<u32>,
     pub seen: Vec<bool>,
+    /// Search state for decoding to edges and correlated matching.
+    pub search: super::search::Search,
+    /// When set, the matched pairs are collected in `match_edges` while reading out.
+    pub collect_match_edges: bool,
+    pub match_edges: Vec<CEdge>,
 }
 
 impl Solver {
@@ -368,6 +373,9 @@ impl Solver {
             scratch_regions: Vec::new(),
             scratch_path: Vec::new(),
             seen: vec![false; n],
+            search: super::search::Search::new(0, 0),
+            collect_match_edges: false,
+            match_edges: Vec::new(),
         };
         s.adj_start.push(0);
         for row in adjacency {
@@ -378,6 +386,7 @@ impl Solver {
             }
             s.adj_start.push(s.adj_node.len() as u32);
         }
+        s.search = super::search::Search::new(n, s.adj_node.len());
         s
     }
 

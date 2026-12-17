@@ -4,9 +4,10 @@
 //! decode_b8 CIRCUIT DETS_B8 OBS_B8 SHOTS THREADS DECODER PREDICTIONS_OUT
 //! DECODER: bposd:MAX_ITER:OSD:ORDER   (OSD: osd0, osd_cs, osd_e; min-sum 0.625, parallel)
 //!          relay:PRE_ITER:NUM_SETS:SET_MAX_ITER:STOP_NCONV   (gamma0 0.1, other defaults)
+//!          matching | matching_corr   (decomposed DEM; matching_corr: two-pass correlated)
 //! ```
 use rusq_decode::{
-    BpMethod, BpOsd, BpOsdOptions, BpSchedule, Decoder, OsdMethod, RelayBp, RelayOptions,
+    BpMethod, BpOsd, BpOsdOptions, BpSchedule, Decoder, Matching, OsdMethod, RelayBp, RelayOptions,
     StoppingCriterion,
 };
 use rusq_stab::{Circuit, DemOptions, detector_error_model};
@@ -16,6 +17,7 @@ use std::time::Instant;
 enum Any {
     BpOsd(BpOsd),
     Relay(RelayBp),
+    Matching(Matching),
 }
 
 impl Any {
@@ -23,6 +25,7 @@ impl Any {
         match self {
             Any::BpOsd(d) => d.decode(events).unwrap(),
             Any::Relay(d) => d.decode(events).unwrap(),
+            Any::Matching(d) => Decoder::decode(d, events).unwrap(),
         }
     }
 
@@ -30,6 +33,7 @@ impl Any {
         match self {
             Any::BpOsd(d) => d.num_columns(),
             Any::Relay(d) => d.num_columns(),
+            Any::Matching(d) => d.num_edges(),
         }
     }
 }
@@ -42,7 +46,11 @@ fn main() {
     let (shots, threads): (usize, usize) = (a[4].parse().unwrap(), a[5].parse().unwrap());
     let spec: Vec<&str> = a[6].split(':').collect();
     let n = |i: usize| spec[i].parse::<usize>().unwrap();
-    let dem = detector_error_model(&circuit, &DemOptions::default()).unwrap();
+    let options = DemOptions {
+        decompose_errors: spec[0].starts_with("matching"),
+        ..DemOptions::default()
+    };
+    let dem = detector_error_model(&circuit, &options).unwrap();
     let decoder = match spec[0] {
         "bposd" => Any::BpOsd(
             BpOsd::from_dem(
@@ -75,6 +83,8 @@ fn main() {
             )
             .unwrap(),
         ),
+        "matching" => Any::Matching(Matching::from_dem(&dem).unwrap()),
+        "matching_corr" => Any::Matching(Matching::from_dem_with_correlations(&dem).unwrap()),
         other => panic!("unknown decoder {other}"),
     };
     let stats = circuit.stats();

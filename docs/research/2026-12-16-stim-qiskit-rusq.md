@@ -415,8 +415,8 @@ Legend: ✅ done · 🟡 partial · ❌ missing.
 | Why | No decoding, no logical error rate. |
 | Qiskit | None. |
 | Stim | None; sinter's contract: compile for a DEM once, then decode bit-packed shot-major batches; optional discard byte. |
-| Rusq today | ✅ `rusq_decode`: `Decoder` trait; `Matching`, a Rust port of PyMatching 2 (sparse blossom), bit-identical to PyMatching 2.4; batch and threaded decoding of `DetectorSamples`. |
-| Missing | Correlated matching; more than 64 observables; decoding to edges / matched pairs; hyperedge-capable decoders for qLDPC; Union-Find. |
+| Rusq today | ✅ `rusq_decode`: `Decoder` trait; `Matching`, a Rust port of PyMatching 2 (sparse blossom), bit-identical to PyMatching 2.4, including correlated (two-pass) matching and decoding to edges; `BpOsd` (port of `ldpc`) and `RelayBp` (port of IBM `relay-bp`) for qLDPC; batch and threaded decoding of `DetectorSamples`. |
+| Missing | More than 64 observables; decoding to matched pairs; Union-Find. |
 | **Rusq plan** | Next decoders reuse the same test style (PyMatching or another reference shot for shot, plus an exact oracle on small graphs): correlated matching (PyMatching's implied weights) → BP+OSD and Relay-BP for qLDPC, checked against `ldpc` / `relay-bp` *(not from the repo)* → Union-Find. Plan changed on 2026-12-16: no PyO3 wrapper of PyMatching; the native port is the reference implementation. |
 
 ### S7 Monte Carlo at scale
@@ -562,12 +562,12 @@ only Stim proves "same as Stim"; matching both is evidence of being right.
      agrees with `compile_sampler` (noiseless and noisy).
    - Qiskit: 6253 Pauli expectations equal to `StabilizerState` (and Stim); final
      measurement distributions match Qiskit's exact `probabilities_dict`.
-4. **Done (loop folding pending, step 7).** Detector error model (`rusq_stab::dem`).
+4. **Done (loop folding added in step 7).** Detector error model (`rusq_stab::dem`).
    - Stim: bit-identical to `detector_error_model(flatten_loops=True)` on 609 circuits
      and every option, including decomposition; fails for the same reasons.
    - Qiskit: none (no DEM in Qiskit). Independent check instead: the DEM's predicted
      flip rates match frame sampling.
-5. **Done (correlated matching and >64 observables pending).** Decoder: `Decoder` trait
+5. **Done (correlated matching added in step 7; >64 observables pending).** Decoder: `Decoder` trait
    + **Rusq's own Rust port of PyMatching 2 (sparse blossom)** (`rusq_decode`).
    - No Python and no PyO3. fusion-blossom measured 12-46x slower and was rejected
      (`docs/benchmarks/2026-12-16-mwpm-fusion-vs-pymatching.md`).
@@ -600,7 +600,16 @@ only Stim proves "same as Stim"; matching both is evidence of being right.
      - On BB72 it is 40x faster than `ldpc` on one thread, by linear candidate updates.
      - It fixes `ldpc`'s loss of observables when DEM errors merge: 23% fewer logical
        errors on color d=3.
-   - **Next:** Relay-BP, loop folding, correlated matching, leakage.
+   - **Relay-BP: done.** Port of IBM `relay-bp` 0.3.0, bit-identical (posteriors
+     included) on 3003 matrix shots and 360 circuit shots.
+   - **Loop folding: done.** `DemOptions::fold_loops` is Stim's `flatten_loops=False`.
+     It is identical to Stim on 982 DEMs. At d=21 with 1000 rounds it is 170x faster than
+     the flat model and uses 130x less memory. It also found a Stim decomposition bug
+     that loses symptoms.
+   - **Correlated matching: done.** Port of PyMatching 2.4 `enable_correlations` and
+     `decode_to_edges_array`, bit-identical on 13,260 shots. On surface codes it gives
+     28–57% fewer logical errors at about 2.6x the time, and it runs on threads.
+   - **Next:** leakage.
    - Qiskit: gross / bivariate-bicycle code targets (MIR, `Target`).
 8. CLI + JSON; Python bindings; later the agent layer.
    - Qiskit: Sampler V2 / `BitArray` result conventions.

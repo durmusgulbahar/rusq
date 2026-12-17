@@ -424,6 +424,9 @@ impl Solver {
             self.cleanup_shell_area(m);
             let m_reg = &self.regions[m as usize];
             if leaf && m_reg.blossom_children.is_empty() {
+                if self.collect_match_edges {
+                    self.match_edges.push(edge);
+                }
                 let res = MatchingResult {
                     obs: edge.obs,
                     weight: radius.y() + m_reg.radius.y(),
@@ -433,6 +436,9 @@ impl Solver {
                 return res;
             }
         } else if leaf {
+            if self.collect_match_edges {
+                self.match_edges.push(edge);
+            }
             self.free_region(region);
             return MatchingResult {
                 obs: edge.obs,

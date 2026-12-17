@@ -21,6 +21,12 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   hypergraph-product codes, logical operators, memory circuits for any CSS code.
 - `rusq_decode::BpOsd`: BP+OSD decoder (port of `ldpc` 2.4; BP bit-identical), for qLDPC
   codes and hyperedge DEMs.
+- `rusq_decode::RelayBp`: Relay-BP decoder (port of IBM `relay-bp` 0.3; bit-identical).
+- `rusq_stab` loop folding: `DemOptions::fold_loops` (Stim's `flatten_loops=False`),
+  `DemInstruction::Repeat`, `Dem::flattened`.
+- `rusq_decode::Matching`: correlated two-pass matching
+  (`from_dem_with_correlations`, `decode_correlated`) and decoding to edges
+  (`decode_to_edges`), bit-identical to PyMatching 2.4.
 - `QuantumCircuit::validate()` and `Gate::qubits()`; `RusqError::DuplicateQubit`.
   Simulators, QASM export, the router and the IBM provider reject invalid circuits
   with a clear message.
