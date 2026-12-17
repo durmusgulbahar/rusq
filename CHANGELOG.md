@@ -42,6 +42,11 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 - `quickstart` example (`cargo run --example quickstart`).
 - Dual MIT / Apache-2.0 license, README, CONTRIBUTING guide, roadmap, CI workflow.
 
+### Changed
+- Frame simulator: vectorizable gate loops (NEON / SSE2 / AVX2 via the compiler), no
+  per-measurement allocations, circuit checked once per run; sampling 1.5–1.6x faster,
+  bit-identical results.
+
 ### Fixed
 - Statevector `reset` was a coherent (non-physical) operation; it is now measure-and-flip.
 - Statevector amplitude-damping jump added to the |0⟩ amplitude instead of replacing it.

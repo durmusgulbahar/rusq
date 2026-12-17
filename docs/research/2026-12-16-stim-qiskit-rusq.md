@@ -581,7 +581,10 @@ only Stim proves "same as Stim"; matching both is evidence of being right.
    - Qiskit: none (no decoders in Qiskit).
 6. Measurement and speed: memory/time vs Stim and PyMatching (and Aer as in the rep3
    test), then threads, then NEON/AVX2. **Measurements and threads: done.**
-   NEON/AVX2 is deferred (sampling is ~13% of the d=21 pipeline).
+   **NEON/AVX2: done (2026-12-17).** The gate loops are written so the compiler
+   vectorizes them (NEON on aarch64; SSE2, or AVX2 with `target-cpu`, on x86_64), and
+   per-measurement allocations are gone. Sampling is 1.5–1.6x faster on one thread and
+   bit-identical to before on every platform.
    - **Sample + decode:** 1.2–1.9x faster than Stim + PyMatching and 8–55x less
      memory on one thread; 4.6–6.2x faster on 8 threads.
    - **Streaming:** threaded sample + decode streams batch by batch.

@@ -57,6 +57,8 @@ pub struct FrameSim {
     chain: Vec<u64>,
     /// Leaked flags, one row per qubit like `x`/`z`; empty until the first leakage.
     leak: Vec<u64>,
+    /// Reused buffer of noise hits (trial indices).
+    hits: Vec<u32>,
     rng: Rng,
     randomize: bool,
 }
@@ -89,6 +91,7 @@ impl FrameSim {
             obs: vec![0; num_observables * words],
             chain: vec![0; words],
             leak: Vec::new(),
+            hits: Vec::new(),
             rng,
             randomize,
         };
@@ -190,10 +193,7 @@ impl FrameSim {
     /// Runs the whole circuit. Fails on problems `Circuit::check` reports
     /// (Stim fails on the same circuits while sampling).
     pub fn run(&mut self, circuit: &Circuit) -> Result<(), String> {
-        if let Some(issue) = circuit.check().into_iter().next() {
-            return Err(format!("line {}: {}", issue.line, issue.message));
-        }
-        check_leakage(circuit)?;
+        check_runnable(circuit)?;
         let s = circuit.stats();
         if s.num_qubits as usize > self.num_qubits
             || s.max_lookback as usize > self.rec_cap
@@ -269,9 +269,14 @@ impl FrameSim {
             Tick | QubitCoords | ShiftCoords | I | X | Y | Z | Ii | IError | IiError => {}
 
             Detector => {
-                let row = self.xor_records(t);
                 let base = self.det_count * self.words;
-                self.dets[base..base + self.words].copy_from_slice(&row);
+                self.dets[base..base + self.words].fill(0);
+                for target in t {
+                    let r = self.lookback_start(target.value() as u64);
+                    for w in 0..self.words {
+                        self.dets[base + w] ^= self.rec[r + w];
+                    }
+                }
                 self.det_count += 1;
             }
             ObservableInclude => {
@@ -291,16 +296,20 @@ impl FrameSim {
             M | Mx | My | Mr | Mrx | Mry => {
                 for &target in t {
                     let q = target.value() as usize;
-                    let r = self.row(q);
-                    let result: Vec<u64> = match inst.gate {
-                        M | Mr => self.x[r.clone()].to_vec(),
-                        Mx | Mrx => self.z[r.clone()].to_vec(),
-                        _ => (0..self.words)
-                            .map(|w| self.x[r.start + w] ^ self.z[r.start + w])
-                            .collect(),
-                    };
-                    let result = self.randomize_leaked(&[q], result);
-                    self.push_result(result, p);
+                    let r = self.row(q).start;
+                    let out = self.begin_result();
+                    let rec = &mut self.rec[out..out + self.words];
+                    let (x, z) = (&self.x[r..r + self.words], &self.z[r..r + self.words]);
+                    match inst.gate {
+                        M | Mr => rec.copy_from_slice(x),
+                        Mx | Mrx => rec.copy_from_slice(z),
+                        _ => rec
+                            .iter_mut()
+                            .zip(x.iter().zip(z))
+                            .for_each(|(o, (a, b))| *o = a ^ b),
+                    }
+                    self.randomize_leaked(&[q], out);
+                    self.finish_result(out, p);
                     match inst.gate {
                         M => self.randomize_component(q, false, true),
                         Mx => self.randomize_component(q, true, false),
@@ -325,8 +334,10 @@ impl FrameSim {
                         .filter(|t| !t.is_combiner())
                         .map(|t| t.value() as usize)
                         .collect();
-                    let result = self.randomize_leaked(&qubits, result);
-                    self.push_result(result, p);
+                    let out = self.begin_result();
+                    self.rec[out..out + self.words].copy_from_slice(&result);
+                    self.randomize_leaked(&qubits, out);
+                    self.finish_result(out, p);
                     if self.randomize {
                         let r = self.random_row();
                         self.xor_pauli(&product, &r);
@@ -428,40 +439,54 @@ impl FrameSim {
         }
     }
 
+    /// One-qubit gate on the frames of qubit `q`. Branch-free word loops over the row,
+    /// which the compiler vectorizes (NEON on aarch64, SSE/AVX2 on x86_64).
     fn apply_matrix1(&mut self, m: &[u8; 4], q: usize) {
         let r = self.row(q);
-        for w in r {
-            let input = [self.x[w], self.z[w]];
-            let out = |row: u8| -> u64 {
-                (0..2)
-                    .filter(|i| row >> i & 1 == 1)
-                    .fold(0, |acc, i| acc ^ input[i])
-            };
-            let (nx, nz) = (out(m[0]), out(m[1]));
-            self.x[w] = nx;
-            self.z[w] = nz;
+        let (x, z) = (&mut self.x[r.clone()], &mut self.z[r]);
+        match (m[0], m[1]) {
+            (0b01, 0b10) => {}                    // identity on frames (Paulis)
+            (0b10, 0b01) => x.swap_with_slice(z), // H-like: X <-> Z
+            (0b11, 0b10) => x.iter_mut().zip(z.iter()).for_each(|(a, b)| *a ^= b), // S-like
+            (0b01, 0b11) => z.iter_mut().zip(x.iter()).for_each(|(b, a)| *b ^= a), // SQRT_X-like
+            _ => {
+                let mask = |row: u8, i: u8| 0u64.wrapping_sub((row >> i & 1) as u64);
+                let [mxx, mxz, mzx, mzz] =
+                    [mask(m[0], 0), mask(m[0], 1), mask(m[1], 0), mask(m[1], 1)];
+                for (a, b) in x.iter_mut().zip(z.iter_mut()) {
+                    let (ix, iz) = (*a, *b);
+                    *a = (ix & mxx) ^ (iz & mxz);
+                    *b = (ix & mzx) ^ (iz & mzz);
+                }
+            }
         }
     }
 
+    /// Two-qubit gate on the frames of qubits `a` and `b` (distinct).
     fn apply_matrix2(&mut self, m: &[u8; 4], a: usize, b: usize) {
-        let (ra, rb) = (self.row(a).start, self.row(b).start);
-        for w in 0..self.words {
-            let input = [
-                self.x[ra + w],
-                self.z[ra + w],
-                self.x[rb + w],
-                self.z[rb + w],
-            ];
-            let out = |row: u8| -> u64 {
-                (0..4)
-                    .filter(|i| row >> i & 1 == 1)
-                    .fold(0, |acc, i| acc ^ input[i])
-            };
-            let o = [out(m[0]), out(m[1]), out(m[2]), out(m[3])];
-            self.x[ra + w] = o[0];
-            self.z[ra + w] = o[1];
-            self.x[rb + w] = o[2];
-            self.z[rb + w] = o[3];
+        let words = self.words;
+        let (xa, xb) = two_rows(&mut self.x, a, b, words);
+        let (za, zb) = two_rows(&mut self.z, a, b, words);
+        // Rows of `m` for CX ([x0, z0, x1, z1] inputs) and CZ.
+        const CX: [u8; 4] = [0b0001, 0b1010, 0b0101, 0b1000];
+        const CZ: [u8; 4] = [0b0001, 0b0110, 0b0100, 0b1001];
+        if *m == CX {
+            xb.iter_mut().zip(xa.iter()).for_each(|(t, c)| *t ^= c);
+            za.iter_mut().zip(zb.iter()).for_each(|(c, t)| *c ^= t);
+        } else if *m == CZ {
+            za.iter_mut().zip(xb.iter()).for_each(|(c, t)| *c ^= t);
+            zb.iter_mut().zip(xa.iter()).for_each(|(t, c)| *t ^= c);
+        } else {
+            let mask = |row: u8, i: u8| 0u64.wrapping_sub((row >> i & 1) as u64);
+            let mm: [[u64; 4]; 4] =
+                std::array::from_fn(|j| std::array::from_fn(|i| mask(m[j], i as u8)));
+            for w in 0..words {
+                let i = [xa[w], za[w], xb[w], zb[w]];
+                let o = |j: usize| {
+                    (i[0] & mm[j][0]) ^ (i[1] & mm[j][1]) ^ (i[2] & mm[j][2]) ^ (i[3] & mm[j][3])
+                };
+                (xa[w], za[w], xb[w], zb[w]) = (o(0), o(1), o(2), o(3));
+            }
         }
         if !self.leak.is_empty() {
             self.depolarize_leak_partners(a, b);
@@ -483,21 +508,20 @@ impl FrameSim {
         }
     }
 
-    /// A measurement result with uniformly random bits in the shots where any of the
-    /// measured qubits is leaked.
-    fn randomize_leaked(&mut self, qubits: &[usize], mut result: Vec<u64>) -> Vec<u64> {
+    /// Puts uniformly random bits into the result row starting at `out`, in the shots
+    /// where any of the measured qubits is leaked.
+    fn randomize_leaked(&mut self, qubits: &[usize], out: usize) {
         if self.leak.is_empty() {
-            return result;
+            return;
         }
         for w in 0..self.words {
             let mask = qubits
                 .iter()
                 .fold(0, |m, &q| m | self.leak[q * self.words + w]);
             if mask != 0 {
-                result[w] ^= self.rng.next_u64() & mask;
+                self.rec[out + w] ^= self.rng.next_u64() & mask;
             }
         }
-        result
     }
 
     /// CX/CY/CZ/XCZ/YCZ pairs where a measurement record or sweep bit is involved.
@@ -534,29 +558,34 @@ impl FrameSim {
 
     // ------------------------------------------------------------ helpers
 
-    fn lookback(&self, k: u64) -> &[u64] {
-        let row = ((self.rec_count - k) % self.rec_cap as u64) as usize;
-        &self.rec[row * self.words..(row + 1) * self.words]
+    fn lookback_start(&self, k: u64) -> usize {
+        ((self.rec_count - k) % self.rec_cap as u64) as usize * self.words
     }
 
-    fn xor_records(&self, targets: &[Target]) -> Vec<u64> {
-        let mut row = vec![0u64; self.words];
-        for t in targets {
-            let r = self.lookback(t.value() as u64);
-            for w in 0..self.words {
-                row[w] ^= r[w];
-            }
-        }
-        row
+    fn lookback(&self, k: u64) -> &[u64] {
+        let start = self.lookback_start(k);
+        &self.rec[start..start + self.words]
     }
 
     /// Appends a measurement result row, flipping each shot with probability `p`.
-    fn push_result(&mut self, mut result: Vec<u64>, p: f64) {
-        self.rng
-            .for_each_hit(p, self.shots, |s| result[s / 64] ^= 1 << (s % 64));
+    fn push_result(&mut self, result: Vec<u64>, p: f64) {
+        let out = self.begin_result();
+        self.rec[out..out + self.words].copy_from_slice(&result);
+        self.finish_result(out, p);
+    }
+
+    /// Starts a new result row (overwriting the oldest kept one); returns its start.
+    fn begin_result(&mut self) -> usize {
         let row = (self.rec_count % self.rec_cap as u64) as usize;
-        self.rec[row * self.words..(row + 1) * self.words].copy_from_slice(&result);
         self.rec_count += 1;
+        row * self.words
+    }
+
+    /// Flips each shot of the result row at `out` with probability `p`.
+    fn finish_result(&mut self, out: usize, p: f64) {
+        let rec = &mut self.rec[out..out + self.words];
+        self.rng
+            .for_each_hit(p, self.shots, |s| rec[s / 64] ^= 1 << (s % 64));
     }
 
     /// Per shot: does the frame anticommute with the product of these Pauli targets?
@@ -597,14 +626,14 @@ impl FrameSim {
         if !self.randomize {
             return;
         }
-        let rand = self.random_row();
         let r = self.row(q);
         for w in 0..self.words {
+            let rand = self.rng.next_u64();
             if x {
-                self.x[r.start + w] ^= rand[w];
+                self.x[r.start + w] ^= rand;
             }
             if z {
-                self.z[r.start + w] ^= rand[w];
+                self.z[r.start + w] ^= rand;
             }
         }
     }
@@ -616,29 +645,28 @@ impl FrameSim {
         if !self.leak.is_empty() {
             self.leak[r.clone()].iter_mut().for_each(|w| *w = 0);
         }
-        let rand = if self.randomize {
-            Some(self.random_row())
-        } else {
-            None
-        };
-        for w in 0..self.words {
-            let i = r.start + w;
+        for i in r {
+            let rand = if self.randomize {
+                Some(self.rng.next_u64())
+            } else {
+                None
+            };
             match gate {
                 Gate::R => {
                     self.x[i] = 0;
-                    if let Some(rand) = &rand {
-                        self.z[i] = rand[w];
+                    if let Some(rand) = rand {
+                        self.z[i] = rand;
                     }
                 }
                 Gate::Rx => {
                     self.z[i] = 0;
-                    if let Some(rand) = &rand {
-                        self.x[i] = rand[w];
+                    if let Some(rand) = rand {
+                        self.x[i] = rand;
                     }
                 }
                 _ => {
-                    if let Some(rand) = &rand {
-                        self.z[i] = rand[w];
+                    if let Some(rand) = rand {
+                        self.z[i] = rand;
                     }
                     self.x[i] = self.z[i];
                 }
@@ -652,11 +680,14 @@ impl FrameSim {
     fn pauli_channel(&mut self, targets: &[Target], arity: usize, probs: &[f64]) {
         let total: f64 = probs.iter().sum();
         let shots = self.shots;
-        let mut hits = Vec::new();
+        let mut hits = std::mem::take(&mut self.hits);
+        hits.clear();
         self.rng
-            .for_each_hit(total, targets.len() / arity * shots, |k| hits.push(k));
-        for k in hits {
-            let (group, s) = (k / shots, k % shots);
+            .for_each_hit(total, targets.len() / arity * shots, |k| {
+                hits.push(k as u32)
+            });
+        for &k in &hits {
+            let (group, s) = (k as usize / shots, k as usize % shots);
             let index = choose(probs, self.rng.next_f64() * total) + 1;
             if arity == 1 {
                 self.flip(targets[group].value() as usize, s, index);
@@ -665,6 +696,7 @@ impl FrameSim {
                 self.flip(targets[2 * group + 1].value() as usize, s, index % 4);
             }
         }
+        self.hits = hits;
     }
 
     /// Multiplies Pauli `p` (0=I, 1=X, 2=Y, 3=Z) into the frame of one qubit in one shot.
@@ -702,6 +734,14 @@ pub fn leakage(inst: &Instruction<'_>) -> Option<Leakage> {
     }
 }
 
+/// What [`FrameSim::run`] checks before running a circuit.
+fn check_runnable(circuit: &Circuit) -> Result<(), String> {
+    if let Some(issue) = circuit.check().into_iter().next() {
+        return Err(format!("line {}: {}", issue.line, issue.message));
+    }
+    check_leakage(circuit)
+}
+
 /// Leakage instructions take one probability.
 fn check_leakage(circuit: &Circuit) -> Result<(), String> {
     for item in circuit.items() {
@@ -720,6 +760,18 @@ fn check_leakage(circuit: &Circuit) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Rows `a` and `b` (distinct) of a row-major buffer, both mutable.
+fn two_rows(v: &mut [u64], a: usize, b: usize, words: usize) -> (&mut [u64], &mut [u64]) {
+    assert_ne!(a, b, "a two-qubit gate needs two distinct qubits");
+    if a < b {
+        let (lo, hi) = v.split_at_mut(b * words);
+        (&mut lo[a * words..(a + 1) * words], &mut hi[..words])
+    } else {
+        let (lo, hi) = v.split_at_mut(a * words);
+        (&mut hi[..words], &mut lo[b * words..(b + 1) * words])
+    }
 }
 
 /// Index of the disjoint outcome that `u` (in `[0, sum)`) falls into.
@@ -955,11 +1007,21 @@ fn fill<'a>(
         range.start.is_multiple_of(BATCH_SHOTS),
         "range must start at a batch boundary"
     );
+    // Checked once here, not for every batch.
+    check_runnable(circuit)?;
+    let stats = circuit.stats();
     for start in range.clone().step_by(BATCH_SHOTS) {
         let n = BATCH_SHOTS.min(range.end - start);
-        let mut sim =
-            FrameSim::for_circuit(circuit, n, Rng::stream(seed, (start / BATCH_SHOTS) as u64));
-        sim.run(circuit)?;
+        let mut sim = FrameSim::new(
+            stats.num_qubits as usize,
+            n,
+            stats.max_lookback as usize,
+            stats.num_detectors as usize,
+            stats.num_observables as usize,
+            Rng::stream(seed, (start / BATCH_SHOTS) as u64),
+            true,
+        );
+        sim.run_items(circuit);
         let (bw, w0) = (n.div_ceil(64), (start - range.start) / 64);
         // Clear the unused bits of the last word, then copy the batch into place.
         let tail = if n.is_multiple_of(64) {
@@ -977,4 +1039,57 @@ fn fill<'a>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gates::{ALL_GATES, TARGETS_PAIRS};
+
+    /// The word-level gate code (fast paths for H, S, SQRT_X, CX, CZ and the masked
+    /// general case) against the gate's matrix applied one shot at a time.
+    #[test]
+    fn gate_word_loops_match_the_matrix_shot_by_shot() {
+        let shots = 200; // a partial last word
+        let mut checked = 0;
+        for &g in ALL_GATES {
+            let Some(m) = frame_matrix(g) else { continue };
+            let pair = g.has(TARGETS_PAIRS);
+            for (a, b) in [(0, 1), (2, 0)] {
+                let mut sim = FrameSim::new(3, shots, 1, 0, 0, Rng::new(checked), false);
+                let mut rng = Rng::new(1000 + checked);
+                for w in 0..sim.x.len() {
+                    sim.x[w] = rng.next_u64();
+                    sim.z[w] = rng.next_u64();
+                }
+                let before: Vec<Vec<(bool, bool)>> = (0..shots)
+                    .map(|s| (0..3).map(|q| sim.frame(s, q)).collect())
+                    .collect();
+                if pair {
+                    sim.apply_matrix2(&m, a, b);
+                } else {
+                    sim.apply_matrix1(&m, a);
+                }
+                for (s, f) in before.iter().enumerate() {
+                    let input = [f[a].0, f[a].1, f[b].0, f[b].1];
+                    let out = |row: u8| {
+                        (0..4)
+                            .filter(|i| row >> i & 1 == 1)
+                            .fold(false, |acc, i| acc ^ input[i])
+                    };
+                    let (wa, wb) = if pair {
+                        ((out(m[0]), out(m[1])), (out(m[2]), out(m[3])))
+                    } else {
+                        ((out(m[0]), out(m[1])), f[b])
+                    };
+                    assert_eq!(sim.frame(s, a), wa, "{} shot {s}", g.name());
+                    assert_eq!(sim.frame(s, b), wb, "{} shot {s}", g.name());
+                    let other = 3 - a - b;
+                    assert_eq!(sim.frame(s, other), f[other], "{} shot {s}", g.name());
+                }
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 92); // 46 gates with a frame matrix, two qubit pairs each
+    }
 }
