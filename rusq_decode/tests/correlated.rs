@@ -108,10 +108,10 @@ fn correlated_decoding_matches_pymatching_exactly() {
             shots += 1;
             if let Some(expected) = &shot.error {
                 let e = m.decode_to_edges(&shot.events).unwrap_err();
-                assert_eq!(&e, expected, "{ctx}");
+                assert_eq!(&e.to_string(), expected, "{ctx}");
                 if case.correlations {
                     assert_eq!(
-                        &m.decode_correlated(&shot.events).unwrap_err(),
+                        &m.decode_correlated(&shot.events).unwrap_err().to_string(),
                         expected,
                         "{ctx}"
                     );
@@ -161,9 +161,9 @@ fn explain(m: &Matching, edges: &[(usize, Option<usize>)]) -> (Vec<usize>, u64, 
     let mut flips = std::collections::BTreeSet::new();
     let (mut obs, mut weight) = (0u64, 0.0);
     for &(u, v) in edges {
-        let (w, _, o) = m.edge(u, v).expect("solution edge exists");
-        weight += w;
-        obs ^= o.iter().fold(0, |acc, &k| acc ^ (1u64 << k));
+        let e = m.edge(u, v).expect("solution edge exists");
+        weight += e.weight;
+        obs ^= e.observables.iter().fold(0, |acc, &k| acc ^ (1u64 << k));
         for n in [Some(u), v].into_iter().flatten() {
             if !flips.remove(&n) {
                 flips.insert(n);
@@ -239,6 +239,7 @@ fn correlations_lower_weights_and_need_correlated_errors() {
     assert!(
         b.decode_correlated(&[0])
             .unwrap_err()
+            .to_string()
             .contains("enable_correlations=True")
     );
 

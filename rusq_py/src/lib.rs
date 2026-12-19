@@ -653,7 +653,7 @@ fn estimate<'py>(
             } else {
                 rusq_decode::matching_from_dem(&dem)?
             };
-            m.prepare()?;
+            m.prepare().map_err(|e| e.to_string())?;
             rusq_decode::sample_and_count_logical_errors(&m, c, shots, seed, threads)
         })
         .map_err(err)?;

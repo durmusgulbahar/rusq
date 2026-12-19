@@ -281,7 +281,7 @@ fn build_decoder(a: &Args, dem: &Dem) -> Result<AnyDecoder, String> {
             } else {
                 matching_from_dem_with_correlations(dem)?
             };
-            m.prepare()?;
+            m.prepare().map_err(|e| e.to_string())?;
             AnyDecoder::Matching(m)
         }
         "bposd" => {

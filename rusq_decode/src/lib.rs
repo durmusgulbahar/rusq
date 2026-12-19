@@ -85,12 +85,12 @@ pub fn to_matching_dem(dem: &rusq_stab::Dem) -> rust_matching::Dem {
 
 /// [`Matching::from_dem`] for a Rusq detector error model.
 pub fn matching_from_dem(dem: &rusq_stab::Dem) -> Result<Matching, String> {
-    Matching::from_dem(&to_matching_dem(dem))
+    Matching::from_dem(&to_matching_dem(dem)).map_err(|e| e.to_string())
 }
 
 /// [`Matching::from_dem_with_correlations`] for a Rusq detector error model.
 pub fn matching_from_dem_with_correlations(dem: &rusq_stab::Dem) -> Result<Matching, String> {
-    Matching::from_dem_with_correlations(&to_matching_dem(dem))
+    Matching::from_dem_with_correlations(&to_matching_dem(dem)).map_err(|e| e.to_string())
 }
 
 /// Graphs loaded with correlations decode with two-pass correlated matching.
@@ -101,6 +101,7 @@ impl Decoder for Matching {
         } else {
             Matching::decode(self, detection_events)
         }
+        .map_err(|e| e.to_string())
     }
 }
 
