@@ -3,6 +3,7 @@ name = "rusq_algorithms"
 description = "Quantum algorithm library (QFT, Grover, QAOA) for Rusq"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

@@ -3,6 +3,7 @@ name = "rusq_cli"
 description = "The rusq command line (QEC sampling, error models and decoding) and demos"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

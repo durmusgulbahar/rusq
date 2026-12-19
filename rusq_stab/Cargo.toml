@@ -3,6 +3,7 @@ name = "rusq_stab"
 description = "Stabilizer and QEC layer for Rusq: Stim-compatible circuits, frame and tableau simulators"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
