@@ -98,13 +98,15 @@ fn counts_without_expanding_equal_counts_of_the_expanded_model() {
         let reparsed = Dem::from_dem_str(&dem.to_string()).unwrap();
         assert_eq!(reparsed.counts(), dem.counts(), "case {case}");
         repeats += dem.has_repeats() as usize;
-        empty_bodies += dem
-            .instructions
-            .iter()
-            .any(|i| matches!(i, DemInstruction::Repeat { count: 0, .. }))
-            as usize;
+        empty_bodies +=
+            dem.instructions
+                .iter()
+                .any(|i| matches!(i, DemInstruction::Repeat { count: 0, .. })) as usize;
     }
-    assert!(repeats > 1000 && empty_bodies > 100, "{repeats} {empty_bodies}");
+    assert!(
+        repeats > 1000 && empty_bodies > 100,
+        "{repeats} {empty_bodies}"
+    );
 }
 
 #[test]
