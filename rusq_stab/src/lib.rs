@@ -33,7 +33,7 @@ pub mod text;
 pub use circuit::{Circuit, Instruction, Issue, Item, Stats, Target};
 pub use codes::{Noise, generate};
 pub use css::CssCode;
-pub use dem::{Dem, DemInstruction, DemOptions, detector_error_model};
+pub use dem::{Dem, DemCounts, DemInstruction, DemOptions, detector_error_model};
 pub use frame::{
     BATCH_SHOTS, DetectorSamples, FrameSim, Leakage, leakage, sample_detectors,
     sample_detectors_parallel, sample_detectors_range,

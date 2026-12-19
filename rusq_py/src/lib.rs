@@ -290,27 +290,10 @@ struct DetectorErrorModel {
     inner: rusq_stab::Dem,
 }
 
-fn dem_counts(dem: &rusq_stab::Dem) -> (usize, usize) {
-    use rusq_stab::DemInstruction as I;
-    use rusq_stab::dem::{OBSERVABLE_BIT, is_detector, is_observable};
-    let (mut nd, mut no) = (0u64, 0u64);
-    for inst in &dem.flattened().instructions {
-        let targets: &[u64] = match inst {
-            I::Error { targets, .. } => targets,
-            I::Detector { target, .. } | I::LogicalObservable { target, .. } => {
-                std::slice::from_ref(target)
-            }
-            _ => &[],
-        };
-        for &t in targets {
-            if is_detector(t) {
-                nd = nd.max(t + 1);
-            } else if is_observable(t) {
-                no = no.max((t & !OBSERVABLE_BIT) + 1);
-            }
-        }
-    }
-    (nd as usize, no as usize)
+/// Detector and observable counts, as Stim counts them; `repeat` blocks not expanded.
+fn dem_counts(dem: &rusq_stab::Dem) -> PyResult<(usize, usize)> {
+    let c = dem.counts().map_err(err)?;
+    Ok((c.num_detectors as usize, c.num_observables as usize))
 }
 
 #[pymethods]
@@ -323,18 +306,18 @@ impl DetectorErrorModel {
         })
     }
     #[getter]
-    fn num_detectors(&self) -> usize {
-        dem_counts(&self.inner).0
+    fn num_detectors(&self) -> PyResult<usize> {
+        Ok(dem_counts(&self.inner)?.0)
     }
     #[getter]
-    fn num_observables(&self) -> usize {
-        dem_counts(&self.inner).1
+    fn num_observables(&self) -> PyResult<usize> {
+        Ok(dem_counts(&self.inner)?.1)
     }
     /// The model with `repeat` blocks unrolled.
-    fn flattened(&self) -> DetectorErrorModel {
-        DetectorErrorModel {
-            inner: self.inner.flattened(),
-        }
+    fn flattened(&self) -> PyResult<DetectorErrorModel> {
+        Ok(DetectorErrorModel {
+            inner: self.inner.flattened().map_err(err)?,
+        })
     }
     fn __str__(&self) -> String {
         self.inner.to_string()
@@ -527,7 +510,7 @@ decoder_methods!(Matching, {
     #[pyo3(signature = (dem, *, enable_correlations = false))]
     fn new(dem: &Bound<'_, PyAny>, enable_correlations: bool) -> PyResult<Matching> {
         let dem = to_dem(dem)?;
-        let (nd, no) = dem_counts(&dem);
+        let (nd, no) = dem_counts(&dem)?;
         if no > 64 {
             return Err(err("at most 64 observables"));
         }
@@ -575,7 +558,7 @@ decoder_methods!(BpOsdDecoder, {
         ms_scaling_factor: f64,
     ) -> PyResult<BpOsdDecoder> {
         let dem = to_dem(dem)?;
-        let (nd, no) = dem_counts(&dem);
+        let (nd, no) = dem_counts(&dem)?;
         let osd_method = match osd_method {
             "osd0" => OsdMethod::Osd0,
             "osd_cs" => OsdMethod::CombinationSweep,
@@ -623,7 +606,7 @@ decoder_methods!(RelayBpDecoder, {
         stop_nconv: usize,
     ) -> PyResult<RelayBpDecoder> {
         let dem = to_dem(dem)?;
-        let (nd, no) = dem_counts(&dem);
+        let (nd, no) = dem_counts(&dem)?;
         let opts = RelayOptions {
             pre_iter,
             num_sets,

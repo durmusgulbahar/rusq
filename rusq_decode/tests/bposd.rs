@@ -357,3 +357,16 @@ fn dem_decoding_matches_ldpc() {
 fn dem_detectors(circuit: &Circuit) -> usize {
     circuit.stats().num_detectors as usize
 }
+
+/// A folded model too large to expand is refused at once, not expanded into memory.
+#[test]
+fn huge_folded_models_are_refused() {
+    let dem = rusq_stab::Dem::from_dem_str(
+        "repeat 1000000000000 {\n    error(0.01) D0 D1 L0\n    shift_detectors 2\n}\n",
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    let e = BpOsd::from_dem(&dem, BpOsdOptions::default()).unwrap_err();
+    assert!(e.contains("more than the"), "{e}");
+    assert!(start.elapsed().as_secs_f64() < 1.0);
+}

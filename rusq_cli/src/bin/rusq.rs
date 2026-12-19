@@ -8,7 +8,7 @@ use rusq_decode::{
 };
 use rusq_stab::formats::{Format, Layout, ShotWriter, read_shots, rows_to_shots};
 use rusq_stab::{
-    BATCH_SHOTS, Circuit, Dem, DemInstruction, DemOptions, Noise, detector_error_model, generate,
+    BATCH_SHOTS, Circuit, Dem, DemOptions, Noise, detector_error_model, generate,
     sample_detectors_range, sample_measurements,
 };
 use serde_json::{Value, json};
@@ -214,25 +214,10 @@ fn read_dem(path: &str) -> Result<Dem, String> {
 }
 
 /// Detector and observable counts of a model, as Stim counts them: one past the
-/// largest index used anywhere.
-fn dem_counts(dem: &Dem) -> (usize, usize) {
-    let (mut nd, mut no) = (0u64, 0u64);
-    for inst in &dem.flattened().instructions {
-        let targets: &[u64] = match inst {
-            DemInstruction::Error { targets, .. } => targets,
-            DemInstruction::Detector { target, .. }
-            | DemInstruction::LogicalObservable { target, .. } => std::slice::from_ref(target),
-            _ => &[],
-        };
-        for &t in targets {
-            if rusq_stab::dem::is_detector(t) {
-                nd = nd.max(t + 1);
-            } else if rusq_stab::dem::is_observable(t) {
-                no = no.max((t & !rusq_stab::dem::OBSERVABLE_BIT) + 1);
-            }
-        }
-    }
-    (nd as usize, no as usize)
+/// largest index used anywhere. `repeat` blocks are not expanded.
+fn dem_counts(dem: &Dem) -> Result<(usize, usize), String> {
+    let c = dem.counts()?;
+    Ok((c.num_detectors as usize, c.num_observables as usize))
 }
 
 // ------------------------------------------------------------------ decoders
@@ -438,14 +423,9 @@ fn cmd_stats(a: &Args) -> Result<Value, String> {
     a.allow(&["in", "dem"])?;
     let report = if let Some(path) = a.get("dem") {
         let dem = read_dem(path)?;
-        let (nd, no) = dem_counts(&dem);
-        let errors = dem
-            .flattened()
-            .instructions
-            .iter()
-            .filter(|i| matches!(i, DemInstruction::Error { .. }))
-            .count();
-        json!({"num_detectors": nd, "num_observables": no, "num_errors": errors})
+        let c = dem.counts()?;
+        json!({"num_detectors": c.num_detectors, "num_observables": c.num_observables,
+               "num_errors": c.num_errors})
     } else {
         stats_json(&read_circuit(a.get("in"))?)
     };
@@ -591,7 +571,7 @@ fn cmd_analyze_errors(a: &Args) -> Result<Value, String> {
     let mut out = output(a.get("out"))?;
     writeln!(out, "{dem}").map_err(io)?;
     out.flush().map_err(io)?;
-    let (nd, no) = dem_counts(&dem);
+    let (nd, no) = dem_counts(&dem)?;
     Ok(json!({"num_detectors": nd, "num_observables": no,
               "instructions": dem.instructions.len(), "seconds": t.elapsed().as_secs_f64()}))
 }
@@ -613,7 +593,7 @@ fn layout_from_flags(a: &Args) -> Result<Layout, String> {
         return Ok(Layout::measurements(a.num("bits_per_shot", None)?));
     }
     if let Some(p) = a.get("dem") {
-        let (nd, no) = dem_counts(&read_dem(p)?);
+        let (nd, no) = dem_counts(&read_dem(p)?)?;
         return Ok(Layout::detectors(nd, no));
     }
     if let Some(p) = a.get("circuit") {
@@ -727,7 +707,7 @@ fn cmd_predict(a: &Args) -> Result<Value, String> {
     known.extend(DECODER_FLAGS);
     a.allow(&known)?;
     let dem = read_dem(a.get("dem").ok_or("--dem is required")?)?;
-    let (nd, no) = dem_counts(&dem);
+    let (nd, no) = dem_counts(&dem)?;
     if no > 64 {
         return Err(format!("{no} observables; the decoders handle at most 64"));
     }

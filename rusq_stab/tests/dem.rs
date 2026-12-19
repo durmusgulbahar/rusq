@@ -390,10 +390,14 @@ fn keeps_symptoms(c: &Circuit, opts: &DemOptions, dem: &rusq_stab::Dem) -> bool 
             _ => None,
         })
         .collect();
-    dem.flattened().instructions.iter().all(|i| match i {
-        DemInstruction::Error { targets, .. } => raw.contains(&symptoms(targets)),
-        _ => true,
-    })
+    dem.flattened()
+        .unwrap()
+        .instructions
+        .iter()
+        .all(|i| match i {
+            DemInstruction::Error { targets, .. } => raw.contains(&symptoms(targets)),
+            _ => true,
+        })
 }
 
 /// Our model in the fixture's nested form; a repeat block is
@@ -539,6 +543,7 @@ fn folded_dems_match_stim_exactly() {
                 if let Some(flat) = &case.flattened {
                     let ours = Value::Array(
                         dem.flattened()
+                            .unwrap()
                             .instructions
                             .iter()
                             .map(|i| {

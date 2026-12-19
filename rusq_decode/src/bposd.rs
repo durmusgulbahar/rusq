@@ -578,7 +578,7 @@ impl DemMatrices {
         // `repeat` blocks are expanded in order, as Stim's `flattened` does.
         let flat;
         let dem = if dem.has_repeats() {
-            flat = dem.flattened();
+            flat = dem.flattened()?;
             &flat
         } else {
             dem

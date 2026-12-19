@@ -93,6 +93,25 @@ pub struct DemOptions {
     pub fold_loops: bool,
 }
 
+/// The largest detector index: 2^63 and up collide with the observable bit and the
+/// separator. Observables stop one short: `L` 2^63 - 1 would be the separator.
+pub const MAX_DETECTOR_ID: u64 = OBSERVABLE_BIT - 1;
+
+/// The most instructions [`Dem::flattened`] expands a model into. A distance-25 memory
+/// experiment of 1000 rounds has some 3 * 10^7.
+pub const MAX_FLATTENED: u64 = 1 << 26;
+
+/// Sizes of a detector error model, from [`Dem::counts`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DemCounts {
+    /// One past the largest detector index, shifts applied.
+    pub num_detectors: u64,
+    /// One past the largest observable index.
+    pub num_observables: u64,
+    /// Error instructions, `repeat` blocks counted in full (saturating).
+    pub num_errors: u64,
+}
+
 impl Dem {
     /// Whether the model has `repeat` blocks.
     pub fn has_repeats(&self) -> bool {
@@ -101,27 +120,122 @@ impl Dem {
             .any(|i| matches!(i, DemInstruction::Repeat { .. }))
     }
 
-    /// The detector shift of the whole model, `repeat` blocks counted in full.
+    /// The detector shift of the whole model, `repeat` blocks counted in full; saturates
+    /// at `u64::MAX` rather than overflow.
     pub fn total_detector_shift(&self) -> u64 {
         self.instructions
             .iter()
             .map(|i| match i {
                 DemInstruction::ShiftDetectors { shift, .. } => *shift,
-                DemInstruction::Repeat { count, body, .. } => count * body.total_detector_shift(),
+                DemInstruction::Repeat { count, body, .. } => {
+                    count.saturating_mul(body.total_detector_shift())
+                }
                 _ => 0,
             })
-            .sum()
+            .fold(0, u64::saturating_add)
+    }
+
+    /// Instructions of the model with `repeat` blocks expanded, plus one per iteration of
+    /// each block (so that empty or nested blocks still count): the work of walking it.
+    /// Saturates.
+    pub fn expanded_len(&self) -> u128 {
+        self.instructions
+            .iter()
+            .map(|i| match i {
+                DemInstruction::Repeat { count, body, .. } => (*count as u128)
+                    .saturating_mul(body.expanded_len().saturating_add(1))
+                    .saturating_add(1),
+                _ => 1,
+            })
+            .fold(0, u128::saturating_add)
+    }
+
+    /// Detectors, observables and error instructions, as Stim counts them (one past the
+    /// largest index used anywhere, shifts applied), computed without expanding `repeat`
+    /// blocks. Fails if a shifted detector index reaches 2^63.
+    pub fn counts(&self) -> Result<DemCounts, String> {
+        // (detector shift, one past the largest shifted detector, observables, errors),
+        // relative to the start of `dem`; u128, so nothing overflows before the check.
+        fn walk(dem: &Dem) -> (u128, u128, u128, u128) {
+            let (mut shift, mut dets, mut obs, mut errors) = (0u128, 0u128, 0u128, 0u128);
+            let target = |t: u64, shift: u128, dets: &mut u128, obs: &mut u128| {
+                if is_detector(t) {
+                    *dets = (*dets).max(shift + t as u128 + 1);
+                } else if is_observable(t) {
+                    *obs = (*obs).max((t & !OBSERVABLE_BIT) as u128 + 1);
+                }
+            };
+            for inst in &dem.instructions {
+                match inst {
+                    DemInstruction::Error { targets, .. } => {
+                        errors += 1;
+                        targets
+                            .iter()
+                            .for_each(|&t| target(t, shift, &mut dets, &mut obs));
+                    }
+                    DemInstruction::Detector { target: t, .. }
+                    | DemInstruction::LogicalObservable { target: t, .. } => {
+                        target(*t, shift, &mut dets, &mut obs)
+                    }
+                    DemInstruction::ShiftDetectors { shift: k, .. } => shift += *k as u128,
+                    DemInstruction::Repeat { count, body, .. } => {
+                        let (s, d, o, e) = walk(body);
+                        let count = *count as u128;
+                        if count > 0 && d > 0 {
+                            // The last iteration reaches furthest: shifts never go back.
+                            dets =
+                                dets.max(shift.saturating_add((count - 1).saturating_mul(s)) + d);
+                        }
+                        if count > 0 {
+                            obs = obs.max(o);
+                        }
+                        shift = shift.saturating_add(count.saturating_mul(s));
+                        errors = errors.saturating_add(count.saturating_mul(e));
+                    }
+                }
+            }
+            (shift, dets, obs, errors)
+        }
+        let (_, dets, obs, errors) = walk(self);
+        if dets > MAX_DETECTOR_ID as u128 + 1 {
+            return Err(format!(
+                "a shifted detector index reaches {}, past the largest, 2^63 - 1",
+                dets - 1
+            ));
+        }
+        Ok(DemCounts {
+            num_detectors: dets as u64,
+            num_observables: obs as u64,
+            num_errors: errors.min(u64::MAX as u128) as u64,
+        })
     }
 
     /// The same model without `repeat` blocks or `shift_detectors`: detector ids and
-    /// coordinates absolute (Stim's `DetectorErrorModel.flattened`).
-    pub fn flattened(&self) -> Dem {
+    /// coordinates absolute (Stim's `DetectorErrorModel.flattened`). Refused, rather than
+    /// filling memory, when it would hold more than [`MAX_FLATTENED`] instructions; and
+    /// when a shifted detector index reaches 2^63.
+    pub fn flattened(&self) -> Result<Dem, String> {
+        let size = self.expanded_len();
+        if size > MAX_FLATTENED as u128 {
+            return Err(format!(
+                "the flattened model would take {size} instructions, more than the \
+                 {MAX_FLATTENED} supported"
+            ));
+        }
+        let shifted = |t: u64, shift: u64| {
+            t.checked_add(shift)
+                .filter(|&d| d <= MAX_DETECTOR_ID)
+                .ok_or_else(|| {
+                    format!("detector D{t} shifted by {shift} is past the largest index, 2^63 - 1")
+                })
+        };
         fn walk(
             dem: &Dem,
             coord_shift: &mut Vec<f64>,
             det_shift: &mut u64,
             out: &mut Vec<DemInstruction>,
-        ) {
+            shifted: &dyn Fn(u64, u64) -> Result<u64, String>,
+        ) -> Result<(), String> {
             for inst in &dem.instructions {
                 match inst {
                     DemInstruction::ShiftDetectors { coords, shift, .. } => {
@@ -132,11 +246,13 @@ impl Dem {
                             .iter_mut()
                             .zip(coords)
                             .for_each(|(a, b)| *a += b);
-                        *det_shift += shift;
+                        *det_shift = det_shift.checked_add(*shift).ok_or_else(|| {
+                            "the detector shift overflows a 64-bit integer".to_string()
+                        })?;
                     }
                     DemInstruction::Repeat { count, body, .. } => {
                         for _ in 0..*count {
-                            walk(body, coord_shift, det_shift, out);
+                            walk(body, coord_shift, det_shift, out, shifted)?;
                         }
                     }
                     DemInstruction::Detector {
@@ -153,7 +269,7 @@ impl Dem {
                                 .zip(coord_shift.iter())
                                 .map(|(a, b)| a + b)
                                 .collect(),
-                            target: target + *det_shift,
+                            target: shifted(*target, *det_shift)?,
                             tag: tag.clone(),
                         });
                     }
@@ -165,17 +281,24 @@ impl Dem {
                         probability: *probability,
                         targets: targets
                             .iter()
-                            .map(|&t| if is_detector(t) { t + *det_shift } else { t })
-                            .collect(),
+                            .map(|&t| {
+                                if is_detector(t) {
+                                    shifted(t, *det_shift)
+                                } else {
+                                    Ok(t)
+                                }
+                            })
+                            .collect::<Result<_, _>>()?,
                         tag: tag.clone(),
                     }),
                     DemInstruction::LogicalObservable { .. } => out.push(inst.clone()),
                 }
             }
+            Ok(())
         }
         let mut out = Vec::new();
-        walk(self, &mut Vec::new(), &mut 0, &mut out);
-        Dem { instructions: out }
+        walk(self, &mut Vec::new(), &mut 0, &mut out, &shifted)?;
+        Ok(Dem { instructions: out })
     }
 }
 
@@ -281,9 +404,12 @@ impl Dem {
                 rest
             };
             let tokens: Vec<&str> = rest.split_whitespace().collect();
+            // Ids at or above 2^63 would collide with the observable bit and the separator.
             let number = |t: &str| {
                 t.parse::<u64>()
-                    .map_err(|_| err(format!("bad number '{t}'")))
+                    .ok()
+                    .filter(|&x| x <= MAX_DETECTOR_ID)
+                    .ok_or_else(|| err(format!("bad number '{t}'")))
             };
             let target = |t: &str| -> Result<u64, String> {
                 if t == "^" {
@@ -291,7 +417,12 @@ impl Dem {
                 } else if let Some(d) = t.strip_prefix('D') {
                     number(d)
                 } else if let Some(l) = t.strip_prefix('L') {
-                    Ok(number(l)? | OBSERVABLE_BIT)
+                    // L(2^63 - 1) would be the separator.
+                    let k = number(l)?;
+                    if k == MAX_DETECTOR_ID {
+                        return Err(err(format!("bad number '{l}'")));
+                    }
+                    Ok(k | OBSERVABLE_BIT)
                 } else {
                     Err(err(format!("bad target '{t}'")))
                 }
@@ -1872,7 +2003,7 @@ mod tests {
         };
         assert_eq!(dem.total_detector_shift(), 4);
         assert!(dem.has_repeats());
-        let flat = dem.flattened();
+        let flat = dem.flattened().unwrap();
         assert_eq!(
             flat.instructions,
             vec![
