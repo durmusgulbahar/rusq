@@ -132,8 +132,16 @@ def test_matching_matches_pymatching(task, d, r, correlations):
     packed = np.packbits(dets, axis=1, bitorder="little")
     got = m2.decode_batch(packed, bit_packed_shots=True, bit_packed_predictions=True)
     assert np.array_equal(got, np.packbits(expected, axis=1, bitorder="little"))
-    for i in range(0, 20_000, 997):
-        assert np.array_equal(m.decode(dets[i]), pm.decode(dets[i], enable_correlations=correlations))
+    # Single shots, including every shot (up to 200) that plain and correlated matching
+    # decode differently: random shots rarely tell the two apart.
+    other = pymatching.Matching.from_detector_error_model(dem, enable_correlations=True)
+    telling = np.flatnonzero((other.decode_batch(dets, enable_correlations=False)
+                              != other.decode_batch(dets, enable_correlations=True)).any(axis=1))
+    if task.startswith("surface_code"):
+        assert len(telling) > 0
+    for i in [*range(0, 20_000, 997), *telling[:200]]:
+        assert np.array_equal(m.decode(dets[i]), expected[i]), i
+        assert np.array_equal(m.decode(dets[i]), pm.decode(dets[i], enable_correlations=correlations)), i
     assert (m.num_detectors, m.num_observables) == (pm.num_detectors, pm.num_fault_ids)
 
 

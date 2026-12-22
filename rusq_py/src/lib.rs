@@ -443,7 +443,8 @@ macro_rules! decoder_methods {
                     return Err(err("the syndrome has more detectors than the model"));
                 }
                 let mut d = self.inner.clone();
-                let p = d.decode(&events).map_err(err)?;
+                // The trait method: `Matching` has its own `decode`, which is never correlated.
+                let p = Decoder::decode(&mut d, &events).map_err(err)?;
                 let bits: Vec<u8> = (0..self.num_observables)
                     .map(|k| (p >> k & 1) as u8)
                     .collect();
