@@ -53,6 +53,8 @@ Run in a scratch copy and clean virtual environments, with Python 3.14.
 
 ### By the author
 
+- [x] Name: `rust-matching` on PyPI, `import rust_matching` in Python (decided 2026-12-22; PyPI
+      treats `-` and `_` as the same).
 - [ ] Accounts on <https://pypi.org> and <https://test.pypi.org>, with two-factor authentication.
 - [ ] On both, add a pending publisher: project `rust-matching`, owner `durmusgulbahar`,
       repository `rust_matching`, workflow `release.yml`, environment `pypi` (`testpypi` on TestPyPI).

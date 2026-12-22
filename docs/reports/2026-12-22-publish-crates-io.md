@@ -43,7 +43,8 @@ Run in a scratch copy with `publish = false` removed; the repository was not cha
 
 ### By the author
 
-- [ ] Confirm the name and the version, `0.1.0`.
+- [x] Name: `rust_matching` (decided 2026-12-22).
+- [ ] Confirm the version, `0.1.0`.
 - [ ] Log in to <https://crates.io> with GitHub and verify the e-mail address.
 - [ ] Create a token limited to `publish-new`, `publish-update` and this crate, with an
       expiry date. Enter it with `cargo login` in your own terminal, never in a chat or file.
@@ -54,7 +55,8 @@ Run in a scratch copy with `publish = false` removed; the repository was not cha
 ### Afterwards
 
 - [ ] Check the crates.io page and <https://docs.rs/rust_matching>; try `cargo add` in a new project.
-- [ ] Rusq: depend on `rust_matching = "0.1"` instead of a git commit.
+- [ ] Rusq: depend on `rust_matching = "0.1"` instead of a git commit. The name `rusq` is
+      already taken on crates.io, so publishing Rusq there needs another name.
 
 ### Optional
 
