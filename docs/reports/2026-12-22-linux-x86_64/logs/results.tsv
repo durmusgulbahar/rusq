@@ -1,0 +1,27 @@
+rm-fmt	rust_matching	0	0	cargo fmt --check
+rm-clippy	rust_matching	0	6	cargo clippy --release --all-targets -- -D warnings
+rm-test	rust_matching	0	18	cargo test --release
+rm-test-ignored	rust_matching	0	14	cargo test --release --test limits -- --ignored
+rm-build-diff	rust_matching	0	0	cargo build --release --example diff_pymatching
+rm-diff-101	rust_matching	0	17	python -I fuzz/diff_pymatching.py --cases 2000 --seed 101
+rm-diff-104	rust_matching	0	17	python -I fuzz/diff_pymatching.py --cases 2000 --seed 104
+rm-diff-102	rust_matching	0	18	python -I fuzz/diff_pymatching.py --cases 2000 --seed 102
+rm-diff-103	rust_matching	0	19	python -I fuzz/diff_pymatching.py --cases 2000 --seed 103
+rq-fmt	rusq	0	0	cargo fmt --all -- --check
+rq-clippy	rusq	0	10	cargo clippy --workspace --all-targets -- -D warnings
+rq-test-debug	rusq	0	78	cargo test --workspace --no-fail-fast
+rq-test-release	rusq	0	40	cargo test --workspace --release --no-fail-fast
+rm-msrv	rust_matching	0	1	cargo +1.88 build --release --target-dir target/msrv
+rq-msrv	rusq	0	24	cargo +1.88 build --workspace --all-targets --target-dir target/msrv
+rm-python	python	0	14	maturin develop --release && python -m pytest -q tests
+rq-python	rusq_py	1	12	maturin develop --release && python -m pytest -q tests
+fuzz-build	fuzz	0	12	cargo +nightly fuzz build -O -a
+fuzz-graph	fuzz	0	301	cargo +nightly fuzz run -O -a graph ~/qec/corpus/graph corpus/graph -- -max_total_time=300 -rss_limit_mb=2048 -timeout=30
+fuzz-dem_text	fuzz	0	301	cargo +nightly fuzz run -O -a dem_text ~/qec/corpus/dem_text corpus/dem_text -- -max_total_time=300 -rss_limit_mb=2048 -timeout=30
+fuzz-dem_struct	fuzz	0	302	cargo +nightly fuzz run -O -a dem_struct ~/qec/corpus/dem_struct corpus/dem_struct -- -max_total_time=300 -rss_limit_mb=2048 -timeout=30
+relay-evidence	qec	0	14	python -I report/relay_diff.py
+rq-python-relay-repeat1	rusq_py	1	1	python -m pytest -q tests -k relay
+rq-python-relay-repeat2	rusq_py	1	1	python -m pytest -q tests -k relay
+rq-python-relay-repeat3	rusq_py	1	1	python -m pytest -q tests -k relay
+bench-run1	rust_matching	0	623	python benches/detailed.py --out ~/qec/report/bench-run1
+bench-run2	rust_matching	0	612	python benches/detailed.py --out ~/qec/report/bench-run2

@@ -1,0 +1,700 @@
+$ cargo test --workspace --release --no-fail-fast
+warning: unused workspace dependency `rusq_providers`
+  --> Cargo.toml:32:1
+   |
+32 | rusq_providers  = { path = "rusq_providers", version = "0.1.0" }
+   | ^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `rusq_providers`
+warning: unused workspace dependency `rusq_transpile`
+  --> Cargo.toml:30:1
+   |
+30 | rusq_transpile  = { path = "rusq_transpile", version = "0.1.0" }
+   | ^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `rusq_transpile`
+warning: workspace (manifest) generated 2 warnings
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.192
+   Compiling cfg-if v1.0.5
+   Compiling zerocopy v0.8.66
+   Compiling itoa v1.0.19
+   Compiling memchr v2.8.4
+   Compiling syn v3.0.10
+   Compiling getrandom v0.2.17
+   Compiling serde_core v1.0.230
+   Compiling rand_core v0.6.4
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.157
+   Compiling rusq_stab v0.1.0 (~/qec/rusq/rusq_stab)
+   Compiling ppv-lite86 v0.2.21
+   Compiling rand_chacha v0.3.1
+   Compiling rand v0.8.8
+   Compiling serde v1.0.230
+   Compiling serde_derive v1.0.230
+   Compiling thiserror v2.0.21
+   Compiling thiserror-impl v2.0.21
+   Compiling autocfg v1.5.2
+   Compiling rusq_core v0.1.0 (~/qec/rusq/rusq_core)
+   Compiling crossbeam-utils v0.8.23
+   Compiling num-traits v0.2.19
+   Compiling crossbeam-epoch v0.9.21
+   Compiling crossbeam-deque v0.8.8
+   Compiling matrixmultiply v0.3.11
+   Compiling rayon-core v1.13.0
+   Compiling rawpointer v0.2.1
+   Compiling num-complex v0.4.6
+   Compiling num-integer v0.1.47
+   Compiling either v1.19.0
+   Compiling rayon v1.12.0
+   Compiling ndarray v0.15.6
+   Compiling synstructure v0.14.0
+   Compiling rust_matching v0.1.0 (https://github.com/OWNER/rust_matching?rev=2bb9f8fb4885991536e3d6bac8ac2539b299b382#2bb9f8fb)
+   Compiling zerofrom-derive v0.1.8
+   Compiling zerofrom v0.1.8
+   Compiling rusq_decode v0.1.0 (~/qec/rusq/rusq_decode)
+   Compiling rusq_sim v0.1.0 (~/qec/rusq/rusq_sim)
+   Compiling yoke-derive v0.8.4
+   Compiling stable_deref_trait v1.2.1
+   Compiling yoke v0.8.4
+   Compiling zerovec-derive v0.11.7
+   Compiling bytes v1.12.2
+   Compiling pin-project-lite v0.2.19
+   Compiling zerovec v0.11.9
+   Compiling rusq_algorithms v0.1.0 (~/qec/rusq/rusq_algorithms)
+   Compiling displaydoc v0.2.7
+   Compiling futures-core v0.3.34
+   Compiling find-msvc-tools v0.1.18
+   Compiling shlex v2.0.1
+   Compiling mio v1.2.6
+   Compiling socket2 v0.6.7
+   Compiling cc v1.15.0
+   Compiling vcpkg v0.2.15
+   Compiling futures-sink v0.3.34
+   Compiling pkg-config v0.3.34
+   Compiling tokio v1.55.0
+   Compiling tinystr v0.8.5
+   Compiling rusq_qasm v0.1.0 (~/qec/rusq/rusq_qasm)
+   Compiling smallvec v1.16.7
+   Compiling litemap v0.8.3
+   Compiling writeable v0.6.4
+   Compiling utf_types v1.0.0
+   Compiling openssl-sys v0.9.119
+   Compiling icu_locale_core v2.4.0
+   Compiling utf8_iter v1.1.0
+   Compiling zerotrie v0.2.5
+   Compiling potential_utf v0.1.6
+   Compiling http v1.6.0
+   Compiling slab v0.4.12
+   Compiling icu_properties_data v2.4.0
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_provider v2.4.0
+   Compiling icu_collections v2.4.0
+   Compiling percent-encoding v2.3.2
+   Compiling http-body v1.1.0
+   Compiling rustversion v1.0.23
+   Compiling futures-task v0.3.34
+   Compiling bitflags v2.13.2
+   Compiling equivalent v1.0.3
+   Compiling httparse v1.10.1
+   Compiling foreign-types-shared v0.1.1
+   Compiling hashbrown v0.17.2
+   Compiling openssl v0.10.83
+   Compiling tracing-core v0.1.37
+   Compiling futures-io v0.3.34
+   Compiling futures-util v0.3.34
+   Compiling indexmap v2.15.0
+   Compiling tracing v0.1.45
+   Compiling tokio-util v0.7.20
+   Compiling foreign-types v0.3.2
+   Compiling icu_normalizer v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling sync_wrapper v1.0.3
+   Compiling openssl-macros v0.1.2
+   Compiling tower-service v0.3.3
+   Compiling native-tls v0.2.18
+   Compiling fnv v1.0.7
+   Compiling try-lock v0.2.5
+   Compiling atomic-waker v1.1.2
+   Compiling want v0.3.2
+   Compiling h2 v0.4.21
+   Compiling idna_adapter v1.2.2
+   Compiling form_urlencoded v1.2.3
+   Compiling futures-channel v0.3.34
+   Compiling log v0.4.35
+   Compiling openssl-probe v0.2.2
+   Compiling encoding_rs v0.8.44
+   Compiling idna v1.1.0
+   Compiling ipnet v2.12.3
+   Compiling tower-layer v0.3.3
+   Compiling base64 v0.23.1
+   Compiling hyper v1.13.1
+   Compiling tokio-native-tls v0.3.1
+   Compiling tower v0.5.3
+   Compiling url v2.5.9
+   Compiling hyper-util v0.1.22
+   Compiling http-body-util v0.1.5
+   Compiling zeroize v1.9.2
+   Compiling core_detect v1.0.0
+   Compiling ryu v1.0.23
+   Compiling multiversion_no_op v1.0.0
+   Compiling scopeguard v1.2.0
+   Compiling simdutf8 v0.1.5
+   Compiling serde_urlencoded v0.7.1
+   Compiling rustls-pki-types v1.16.0
+   Compiling tower-http v0.6.11
+   Compiling hyper-tls v0.6.0
+   Compiling base64 v0.22.1
+   Compiling mime v0.3.18
+   Compiling rusq_transpile v0.1.0 (~/qec/rusq/rusq_transpile)
+   Compiling reqwest v0.12.28
+   Compiling rusq_cli v0.1.0 (~/qec/rusq/rusq_cli)
+   Compiling rusq_providers v0.1.0 (~/qec/rusq/rusq_providers)
+    Finished `release` profile [optimized] target(s) in 32.02s
+     Running unittests src/lib.rs (target/release/build/rusq_algorithms/2970893e66a31046/out/rusq_algorithms-2970893e66a31046)
+
+running 13 tests
+test tests::test_grover_circuit_structure ... ok
+test tests::test_grover_oracle_structure ... ok
+test tests::test_inverse_qft_same_gate_count ... ok
+test tests::test_optimal_iterations ... ok
+test tests::test_optimal_iterations_maximise_success ... ok
+test tests::test_qaoa_bind_and_no_unbound_params ... ok
+test tests::test_qaoa_parameter_names ... ok
+test tests::test_qaoa_qubit_count ... ok
+test tests::test_qaoa_structure_per_layer ... ok
+test tests::test_qft_gate_count_1 ... ok
+test tests::test_qft_gate_count_2 ... ok
+test tests::test_qft_gate_count_3 ... ok
+test tests::test_qft_has_no_unbound_params ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/algorithms.rs (target/release/build/rusq_algorithms/ebd1e52d294a55b6/out/algorithms-ebd1e52d294a55b6)
+
+running 4 tests
+test grover_rejects_target_that_does_not_fit - should panic ... ok
+test inverse_qft_matches_inverse_dft ... ok
+test qft_matches_dft_on_little_endian_index ... ok
+test grover_finds_every_target ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/bin/rusq.rs (target/release/build/rusq_cli/2ce17d190b42d739/out/rusq-2ce17d190b42d739)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/build/rusq_cli/894755654b2d8057/out/rusq_cli-894755654b2d8057)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (target/release/build/rusq_cli/41006708744b9d67/out/cli-41006708744b9d67)
+
+running 13 tests
+test sample_matches_the_library ... ok
+test the_memory_limit_is_configurable ... ok
+test detect_matches_the_library_and_does_not_depend_on_threads ... ok
+test stats_and_json_reports ... ok
+test gen_matches_stim ... ok
+test hostile_inputs_end_with_an_error ... ok
+test noiseless_sampling_matches_stim_byte_for_byte ... ok
+test bad_input_fails_with_a_message ... ok
+test analyze_errors_matches_stim ... ok
+test convert_matches_stim_for_every_pair_of_formats ... ok
+test predict_and_count_mistakes_match_pymatching ... ok
+test estimate_matches_the_library_and_reports_json ... ok
+test decoder_flags_reach_the_decoder ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.21s
+
+     Running unittests src/lib.rs (target/release/build/rusq_core/80fc729ce4c2b4de/out/rusq_core-80fc729ce4c2b4de)
+
+running 42 tests
+test draw::tests::test_classical_rows_use_double_wires_only ... ok
+test draw::tests::test_draw_bell ... ok
+test draw::tests::test_draw_ccx ... ok
+test draw::tests::test_draw_empty_circuit ... ok
+test draw::tests::test_draw_has_wire_char ... ok
+test draw::tests::test_draw_parameterized ... ok
+test draw::tests::test_draw_register_labels ... ok
+test draw::tests::test_draw_single_qubit ... ok
+test draw::tests::test_each_measurement_gets_its_own_column ... ok
+test draw::tests::test_full_barrier_is_drawn_and_separates_columns ... ok
+test draw::tests::test_gate_span_blocks_the_rows_it_crosses ... ok
+test draw::tests::test_if_is_drawn_after_the_measurement_it_reads ... ok
+test optimization::tests::test_barrier_blocks_cancellation ... ok
+test optimization::tests::test_convergence_loop ... ok
+test optimization::tests::test_cx_cancels ... ok
+test optimization::tests::test_different_qubits_no_cancel ... ok
+test optimization::tests::test_hh_cancels ... ok
+test optimization::tests::test_if_body_optimized_to_convergence ... ok
+test optimization::tests::test_nested_if_optimized ... ok
+test optimization::tests::test_s_sdg_cancels ... ok
+test optimization::tests::test_swap_cancels ... ok
+test optimization::tests::test_t_tdg_cancels ... ok
+test optimization::tests::test_xx_cancels ... ok
+test optimization::tests::test_zz_cancels ... ok
+test tests::test_bind_error_on_missing_parameter ... ok
+test tests::test_bind_nested_if ... ok
+test tests::test_multiple_distinct_parameters ... ok
+test tests::test_bind_replaces_parameter ... ok
+test tests::test_param_expr_display_literal ... ok
+test tests::test_measure_all_adds_register_and_measurements ... ok
+test tests::test_parameter_creation ... ok
+test tests::test_rx_with_f64 ... ok
+test tests::test_measure_all_appends_after_existing_bits ... ok
+test tests::test_rx_with_parameter ... ok
+test tests::test_parameters_deduplicated ... ok
+test tests::test_param_expr_display_param ... ok
+test tests::test_validate_accepts_valid_circuit ... ok
+test tests::test_validate_rejects_bad_probabilities ... ok
+test tests::test_validate_rejects_bit_out_of_range ... ok
+test tests::test_validate_rejects_qubit_out_of_range ... ok
+test tests::test_validate_rejects_qubit_out_of_range_inside_if ... ok
+test tests::test_validate_rejects_repeated_qubit_in_gate ... ok
+
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/build/rusq_decode/8354420950ee35b4/out/rusq_decode-8354420950ee35b4)
+
+running 2 tests
+test bposd::tests::bad_inputs_are_rejected ... ok
+test bposd::tests::dem_conversion_xors_parts_merges_and_keeps_observables_apart ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bposd.rs (target/release/build/rusq_decode/738467eea8ff494b/out/bposd-738467eea8ff494b)
+
+running 4 tests
+test huge_folded_models_are_refused ... ok
+test dem_decoding_matches_ldpc ... ok
+test bp_matches_ldpc_bit_for_bit ... ok
+test bp_osd_matches_ldpc ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/correlated.rs (target/release/build/rusq_decode/7539410439696675/out/correlated-7539410439696675)
+
+running 3 tests
+test solution_edges_explain_the_syndrome_and_carry_the_weight ... ok
+test correlations_lower_weights_and_need_correlated_errors ... ok
+test correlated_decoding_matches_pymatching_exactly ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+     Running tests/limits.rs (target/release/build/rusq_decode/4d10b3673198f8be/out/limits-4d10b3673198f8be)
+
+running 3 tests
+test shifted_indices_do_not_wrap ... ok
+test large_detector_indices_are_refused_by_every_decoder ... ok
+test nested_models_convert_without_copying_their_blocks_again ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/matching.rs (target/release/build/rusq_decode/3716b51872b3de3e/out/matching-3716b51872b3de3e)
+
+running 8 tests
+test batch_helpers_agree_with_single_shots ... ok
+test matches_exact_minimum_weight_on_small_graphs ... ok
+test dem_shots_match_pymatching_exactly ... ok
+test graph_shots_match_pymatching_exactly ... ok
+test parallel_decoding_does_not_depend_on_threads ... ok
+test parallel_and_streaming_sampling_give_the_same_shots ... ok
+test qec_shots_match_pymatching_exactly ... ok
+test logical_error_rates_match_stim_and_pymatching ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+
+     Running tests/relay.rs (target/release/build/rusq_decode/9ee0c54d970d155d/out/relay-9ee0c54d970d155d)
+
+running 3 tests
+test bad_inputs_are_rejected ... ok
+test relay_matches_relay_bp_bit_for_bit ... ok
+test dem_decoding_matches_relay_bp ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+     Running unittests src/lib.rs (target/release/build/rusq_providers/b35291a46e3c15b6/out/rusq_providers-b35291a46e3c15b6)
+
+running 17 tests
+test ibm::tests::job_ids_stay_one_path_segment ... ok
+test ibm::tests::test_parse_results_errors ... ok
+test ibm::tests::test_parse_results_uses_rusq_bit_order ... ok
+test ibm::tests::test_parse_results_rejects_ambiguous_registers ... ok
+test ibm::tests::test_parse_status ... ok
+test local::tests::test_local_unknown_job_error ... ok
+test tests::test_hex_counts_conversion ... ok
+test tests::test_job_status_terminal ... ok
+test tests::test_job_id_display ... ok
+test tests::test_hex_bit_order_matches_local_simulator ... ok
+test local::tests::test_local_run_bell ... ok
+test local::tests::test_local_unique_job_ids ... ok
+test local::tests::test_local_submit_then_result ... ok
+test local::tests::test_most_probable_grover ... ok
+test ibm::tests::test_provider_builder ... ok
+test ibm::tests::test_job_body_merges_classical_registers ... ok
+test ibm::tests::test_job_body_rejects_invalid_circuit ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/release/build/rusq_qasm/3232db949964f006/out/rusq_qasm-3232db949964f006)
+
+running 12 tests
+test tests::all_fixed_gates_translate ... ok
+test tests::bell_state_body ... ok
+test tests::barrier_variants ... ok
+test tests::bound_circuit_has_no_inputs ... ok
+test tests::free_parameters_are_declared_as_inputs ... ok
+test tests::header_and_declarations ... ok
+test tests::literal_rotation_angle ... ok
+test tests::named_registers_resolve_offsets ... ok
+test tests::names_cannot_add_statements ... ok
+test tests::nested_if_is_indented ... ok
+test tests::noise_channels_become_comments ... ok
+test tests::out_of_range_qubit_is_an_error ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/build/rusq_sim/af4ee489e4f00229/out/rusq_sim-af4ee489e4f00229)
+
+running 23 tests
+test dm::tests::test_amplitude_damping_dm ... ok
+test dm::tests::test_bell_state_dm ... ok
+test dm::tests::test_bit_flip_channel ... ok
+test dm::tests::test_ccx_dm ... ok
+test dm::tests::test_depolarizing_reduces_purity ... ok
+test dm::tests::test_expectation_z ... ok
+test dm::tests::test_fidelity_pure_state ... ok
+test dm::tests::test_h_gate_dm ... ok
+test dm::tests::test_phase_damping_preserves_populations ... ok
+test dm::tests::test_reset_dm ... ok
+test dm::tests::test_x_gate_dm ... ok
+test dm::tests::test_zero_state_purity ... ok
+test tests::test_bell_state ... ok
+test tests::test_ccx_gate ... ok
+test tests::test_cx_gate ... ok
+test tests::test_h_gate_superposition ... ok
+test tests::test_measure_normalization ... ok
+test tests::test_reset ... ok
+test tests::test_s_sdg_identity ... ok
+test tests::test_x_gate ... ok
+test tests::test_xx_identity ... ok
+test tests::test_z_gate ... ok
+test tests::test_run_shot_counts ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/physics.rs (target/release/build/rusq_sim/3b745f8fc1de362e/out/physics-3b745f8fc1de362e)
+
+running 19 tests
+test dm_measurement_of_bell_state_is_a_mixture ... ok
+test density_matrix_rejects_bad_probability - should panic ... ok
+test dm_feed_forward_uses_the_measured_outcome ... ok
+test dm_reset_keeps_trace_and_gives_zero ... ok
+test dm_reset_of_entangled_qubit_leaves_partner_mixed ... ok
+test statevector_rejects_out_of_range_qubit - should panic ... ok
+test statevector_rejects_missing_classical_bit - should panic ... ok
+test sv_rz_is_the_standard_rotation ... ok
+test cross_check_unitary_circuit ... ok
+test same_qubit_measured_twice_gives_identical_bits ... ok
+test cross_check_noise_channels ... ok
+test cross_check_amplitude_damping_on_entangled_state ... ok
+test sv_reset_destroys_entanglement ... ok
+test terminal_measurement_fast_path_matches_exact_probabilities ... ok
+test sv_reset_of_minus_state_gives_zero_state ... ok
+test cross_check_mid_circuit_measurement_and_feed_forward ... ok
+test sv_full_amplitude_damping_gives_zero_state ... ok
+test cross_check_reset_mid_circuit ... ok
+test cross_check_repetition_code_round ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/release/build/rusq_stab/9b07968c9ec81eb0/out/rusq_stab-9b07968c9ec81eb0)
+
+running 7 tests
+test dem::tests::flattening_expands_blocks_and_applies_shifts ... ok
+test dem::tests::shifted_copies_shift_detectors_and_records_but_not_observables ... ok
+test formats::tests::transpose_and_rows_to_shots_match_bit_by_bit ... ok
+test dem::tests::exhausted_searches_find_nothing_and_leave_easy_ones_alone ... ok
+test frame::tests::gate_word_loops_match_the_matrix_shot_by_shot ... ok
+test dem::tests::remembering_failed_states_keeps_the_answer_of_the_search ... ok
+test dem::tests::loops_that_never_repeat_run_out_of_work ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/circuit.rs (target/release/build/rusq_stab/b0eea6f7964ebf90/out/circuit-b0eea6f7964ebf90)
+
+running 22 tests
+test append_validates_and_fuses ... ok
+test check_accepts_well_formed_circuits ... ok
+test check_finds_what_stim_only_reports_at_simulation_time ... ok
+test for_each_instruction_unrolls_in_order ... ok
+test fusion_rules ... ok
+test instruction_lines_are_recorded ... ok
+test mpad_targets_are_not_qubits ... ok
+test numbers_keep_all_digits ... ok
+test numbers_print_like_stim_up_to_six_digits ... ok
+test parse_error_messages_name_the_problem ... ok
+test parse_errors_report_the_line ... ok
+test parsed_targets_have_the_right_kind ... ok
+test prints_canonical_stim_text ... ok
+test stats_count_through_repeats ... ok
+test stats_saturate_instead_of_overflowing ... ok
+test tags_round_trip_including_unicode ... ok
+test target_encoding_and_display ... ok
+test unclosed_tag_at_end_of_input_is_an_error ... ok
+test validate_matches_documented_rules ... ok
+test lossless_through_the_circuit_text ... ok
+test deep_nesting_and_long_input ... ok
+test every_finite_number_round_trips_exactly ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/codes.rs (target/release/build/rusq_stab/71bc1be53d855a3e/out/codes-71bc1be53d855a3e)
+
+running 4 tests
+test circuit_combinators_follow_stim ... ok
+test noiseless_generated_circuits_have_no_detection_events ... ok
+test circuit_distance_equals_the_code_distance ... ok
+test generated_circuits_match_stim_exactly ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/css.rs (target/release/build/rusq_stab/58a3a35a37a33b44/out/css-58a3a35a37a33b44)
+
+running 6 tests
+test bad_codes_are_rejected ... ok
+test every_data_error_flips_exactly_the_checks_that_contain_it ... ok
+test hypergraph_products_of_repetition_codes_are_surface_codes ... ok
+test bivariate_bicycle_codes_have_the_published_parameters ... ok
+test distance_of_the_72_qubit_bivariate_bicycle_code_is_6 ... ok
+test memory_circuits_have_deterministic_detectors_and_no_noiseless_events ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/dem.rs (target/release/build/rusq_stab/8c0712688ece0555/out/dem-8c0712688ece0555)
+
+running 4 tests
+test dem_text_parser_handles_syntax_and_rejects_bad_input ... ok
+test dems_match_stim_exactly ... ok
+test dem_predictions_match_frame_sampling ... ok
+test folded_dems_match_stim_exactly ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+
+     Running tests/dem_limits.rs (target/release/build/rusq_stab/e1f29487f66fcc89/out/dem_limits-e1f29487f66fcc89)
+
+running 3 tests
+test huge_models_are_counted_at_once_and_refused_for_flattening ... ok
+test overflowing_shifts_and_indices_are_refused ... ok
+test counts_without_expanding_equal_counts_of_the_expanded_model ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/detectors.rs (target/release/build/rusq_stab/506715acd8b9c23d/out/detectors-506715acd8b9c23d)
+
+running 3 tests
+test distributions_match_qiskit_aer ... ok
+test joint_distributions_match_exact_dem ... ok
+test marginals_and_pairs_match_exact_dem_probabilities ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/formats.rs (target/release/build/rusq_stab/0814de2d0860cce5/out/formats-0814de2d0860cce5)
+
+running 2 tests
+test bad_data_is_rejected ... ok
+test formats_match_stim_byte_for_byte ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/frame.rs (target/release/build/rusq_stab/6f645a116e3b2f14/out/frame-6f645a116e3b2f14)
+
+running 5 tests
+test frame_matrix_is_the_unsigned_tableau ... ok
+test runs_reject_what_stim_rejects_at_sampling_time ... ok
+test tableaus_match_stim_and_qiskit ... ok
+test tableaus_preserve_commutation ... ok
+test frames_match_stim_bit_for_bit ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/frame_stats.rs (target/release/build/rusq_stab/7d2e926596d68d38/out/frame_stats-7d2e926596d68d38)
+
+running 14 tests
+test noiseless_circuits_have_no_detection_events ... ok
+test randomization_keeps_correlations ... ok
+test range_sampling_must_start_at_a_batch - should panic ... ok
+test rng_is_reproducible_and_streams_differ ... ok
+test sample_detectors_batches_and_seeds ... ok
+test randomization_makes_random_measurements_random_and_keeps_deterministic_ones ... ok
+test range_and_parallel_sampling_match_the_full_run ... ok
+test rng_hits_have_the_right_rate_and_spread ... ok
+test channels_act_independently_on_each_target ... ok
+test two_qubit_channels ... ok
+test correlated_error_chains ... ok
+test heralded_channels ... ok
+test single_qubit_channels ... ok
+test measurement_noise ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/golden.rs (target/release/build/rusq_stab/79f18503a0489273/out/golden-79f18503a0489273)
+
+running 5 tests
+test gate_table_matches_stim ... ok
+test corpus_parses_exactly_like_stim ... ok
+test printing_matches_stim_where_stim_is_lossless ... ok
+test fuzz_verdicts_match_stim ... ok
+test corpus_round_trips_without_loss ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/leakage.rs (target/release/build/rusq_stab/a23e712b23c54c2f/out/leakage-a23e712b23c54c2f)
+
+running 7 tests
+test bad_leakage_arguments_are_rejected ... ok
+test leakage_populations_match_closed_forms ... ok
+test circuits_without_leakage_are_unchanged ... ok
+test x_basis_partner_is_fully_depolarized ... ok
+test leakage_raises_detection_rates_and_threads_agree ... ok
+test hand_written_cases_follow_the_exact_distribution ... ok
+test random_circuits_follow_the_exact_distribution ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/limits.rs (target/release/build/rusq_stab/e08045a7676225cb/out/limits-e08045a7676225cb)
+
+running 8 tests
+test repeat_counts_are_bounded_by_the_work_they_take ... ok
+test shot_files_are_read_or_refused_never_panicking ... ok
+test numbers_past_their_range_are_refused ... ok
+test nesting_is_bounded ... ok
+test noise_on_very_many_targets_reaches_all_of_them ... ok
+test large_indices_do_not_allocate ... ok
+test decomposition_search_is_bounded ... ok
+test generated_codes_fit_in_the_target_encoding ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+
+     Running tests/tableau.rs (target/release/build/rusq_stab/3b154d4554db0786/out/tableau-3b154d4554db0786)
+
+running 9 tests
+test anti_hermitian_products_are_rejected_before_running ... ok
+test reference_samples_follow_the_zero_rule ... ok
+test sampling_is_reproducible_and_noiseless_sampling_is_the_reference ... ok
+test states_match_stim_and_qiskit_expectations ... ok
+test reference_samples_match_stim_bit_for_bit ... ok
+test every_state_is_pure_and_its_tableau_stays_symplectic ... ok
+test noisy_measurement_rates_match_stim ... ok
+test mid_circuit_collapse_matches_stim_samples ... ok
+test final_measurements_match_qiskit_exact_distributions ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+     Running unittests src/lib.rs (target/release/build/rusq_transpile/aa30b1a84a4b393e/out/rusq_transpile-aa30b1a84a4b393e)
+
+running 16 tests
+test tests::test_full_transpile_pipeline ... ok
+test tests::test_fully_connected ... ok
+test tests::test_grid_topology ... ok
+test tests::test_linear_topology ... ok
+test tests::test_optimization_pass_cancels_inverse ... ok
+test tests::test_pass_manager_chains_passes ... ok
+test tests::test_ring_topology ... ok
+test tests::test_router_adjacent_no_swaps ... ok
+test tests::test_router_inserts_swaps_for_non_adjacent ... ok
+test tests::test_router_single_qubit_remapped ... ok
+test tests::test_shortest_path_adjacent ... ok
+test tests::test_shortest_path_disconnected ... ok
+test tests::test_shortest_path_linear ... ok
+test tests::test_shortest_path_same_node ... ok
+test tests::test_trivial_layout_passthrough ... ok
+test tests::test_trivial_layout_too_many_qubits - should panic ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/routing.rs (target/release/build/rusq_transpile/6393e5164ac058fb/out/routing-6393e5164ac058fb)
+
+running 7 tests
+test controlled_phase_is_routed ... ok
+test gate_on_the_same_qubit_twice_is_rejected - should panic ... ok
+test logical_swap_is_applied_once ... ok
+test gates_inside_if_blocks_are_routed_and_layout_is_restored ... ok
+test entangling_circuit_on_grid_is_equivalent_and_legal ... ok
+test spare_physical_qubits_can_be_used_as_a_path ... ok
+test qft_on_linear_chain_is_equivalent_and_legal ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests rusq_algorithms
+
+running 3 tests
+test rusq_algorithms/src/lib.rs - grover (line 106) ... ok
+test rusq_algorithms/src/lib.rs - qft (line 16) ... ok
+test rusq_algorithms/src/lib.rs - qaoa_maxcut (line 198) ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.16s; merged doctests compilation took 0.15s
+   Doc-tests rusq_core
+
+running 2 tests
+test rusq_core/src/lib.rs - Parameter (line 24) ... ok
+test rusq_core/src/lib.rs - QuantumCircuit (line 226) ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.14s; merged doctests compilation took 0.13s
+   Doc-tests rusq_decode
+
+running 1 test
+test rusq_decode/src/lib.rs - (line 14) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.15s; merged doctests compilation took 0.15s
+   Doc-tests rusq_providers
+
+running 3 tests
+test rusq_providers/src/ibm.rs - ibm (line 22) - compile ... ok
+test rusq_providers/src/lib.rs - QuantumProvider (line 84) - compile ... ok
+test rusq_providers/src/local.rs - local::LocalSimulatorProvider (line 25) ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.20s; merged doctests compilation took 0.19s
+   Doc-tests rusq_qasm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rusq_sim
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rusq_stab
+
+running 1 test
+test rusq_stab/src/lib.rs - (line 15) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.13s; merged doctests compilation took 0.13s
+   Doc-tests rusq_transpile
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit 0]

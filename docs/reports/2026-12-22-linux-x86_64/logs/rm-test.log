@@ -1,0 +1,157 @@
+$ cargo test --release
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling zerocopy v0.8.66
+   Compiling serde_core v1.0.230
+   Compiling zmij v1.0.23
+   Compiling anstyle v1.0.15
+   Compiling regex-syntax v0.8.12
+   Compiling getrandom v0.2.17
+   Compiling either v1.19.0
+   Compiling clap_lex v1.1.2
+   Compiling memchr v2.8.4
+   Compiling serde v1.0.230
+   Compiling itoa v1.0.19
+   Compiling ciborium-io v0.2.2
+   Compiling serde_json v1.0.157
+   Compiling regex-automata v0.4.19
+   Compiling half v2.7.1
+   Compiling ciborium-ll v0.2.2
+   Compiling ppv-lite86 v0.2.21
+   Compiling clap_builder v4.6.10
+   Compiling itertools v0.13.0
+   Compiling rand_core v0.6.4
+   Compiling cast v0.3.0
+   Compiling same-file v1.0.6
+   Compiling adler2 v2.0.1
+   Compiling simd-adler32 v0.3.10
+   Compiling criterion-plot v0.8.2
+   Compiling miniz_oxide v0.9.1
+   Compiling clap v4.6.10
+   Compiling walkdir v2.5.1
+   Compiling num-traits v0.2.19
+   Compiling alloca v0.4.0
+   Compiling rand_chacha v0.3.1
+   Compiling crc32fast v1.5.6
+   Compiling ciborium v0.2.2
+   Compiling regex v1.13.2
+   Compiling tinytemplate v1.2.1
+   Compiling page_size v0.6.0
+   Compiling oorandom v11.1.5
+   Compiling anes v0.1.6
+   Compiling criterion v0.8.2
+   Compiling rand v0.8.8
+   Compiling flate2 v1.1.11
+   Compiling rust_matching v0.1.0 (~/qec/rust_matching)
+    Finished `release` profile [optimized] target(s) in 11.77s
+     Running unittests src/lib.rs (target/release/build/rust_matching/53a6a47d20b74678/out/rust_matching-53a6a47d20b74678)
+
+running 11 tests
+test flooder::tests::queue_pops_in_time_order ... ok
+test flooder::tests::tracker_drops_stale_and_postpones_late_events ... ok
+test flooder::tests::varying_matches_pymatching_encoding ... ok
+test flooder::tests::widen_picks_the_nearby_time ... ok
+test tests::clones_share_the_graph_until_one_changes_it ... ok
+test tests::dem_shifts_and_hyperedges ... ok
+test tests::errors_leave_the_decoder_usable ... ok
+test tests::merge_weights_of_independent_errors ... ok
+test tests::repetition_line_matches_to_the_nearer_side ... ok
+test tests::replaced_edges_keep_their_new_observables ... ok
+test tests::types_can_cross_threads ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bad_input.rs (target/release/build/rust_matching/df3d9099cdbfbe37/out/bad_input-df3d9099cdbfbe37)
+
+running 8 tests
+test tiny_weights_next_to_normal_ones_are_fine ... ok
+test errors_say_what_kind_they_are ... ok
+test bad_graphs_fail_to_decode ... ok
+test bad_syndromes_fail ... ok
+test bad_edges_are_refused ... ok
+test an_event_far_from_the_boundary_decodes ... ok
+test bad_detector_error_models_are_refused ... ok
+test regions_grow_past_two_to_the_31 ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/correlated.rs (target/release/build/rust_matching/1902b2cbe749a286/out/correlated-1902b2cbe749a286)
+
+running 3 tests
+test solution_edges_explain_the_syndrome_and_carry_the_weight ... ok
+test correlations_lower_weights_and_need_correlated_errors ... ok
+test correlated_decoding_matches_pymatching_exactly ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+     Running tests/dem.rs (target/release/build/rust_matching/f4ada885504a1a54/out/dem-f4ada885504a1a54)
+
+running 3 tests
+test parses_stim_syntax ... ok
+test rejects_bad_input ... ok
+test repeats_and_shifts_load_as_written_out ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/limits.rs (target/release/build/rust_matching/ba89f25ad585325f/out/limits-ba89f25ad585325f)
+
+running 7 tests
+test a_chain_of_edges_is_refused_at_once ... ok
+test the_table_of_pairs_stops_growing ... ignored
+test batch_output_is_bounded ... ok
+test the_node_limit_counts_shifts_as_loading_does ... ok
+test nesting_is_bounded ... ok
+test large_node_indices_are_refused ... ok
+test correlated_pairs_are_bounded ... ok
+
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/matching.rs (target/release/build/rust_matching/932fa161ce13a9e0/out/matching-932fa161ce13a9e0)
+
+running 4 tests
+test matches_exact_minimum_weight_on_small_graphs ... ok
+test dem_shots_match_pymatching_exactly ... ok
+test graph_shots_match_pymatching_exactly ... ok
+test qec_shots_match_pymatching_exactly ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/oracle.rs (target/release/build/rust_matching/272f8ea47757624b/out/oracle-272f8ea47757624b)
+
+running 2 tests
+test oracle_agrees_with_enumeration ... ok
+test matches_the_exact_oracle_on_larger_graphs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.48s
+
+     Running tests/pairs.rs (target/release/build/rust_matching/f440ac64571ead56/out/pairs-f440ac64571ead56)
+
+running 3 tests
+test boundary_nodes_and_negative_weights ... ok
+test sizes_can_be_raised_but_not_lowered ... ok
+test pairs_cover_the_events_and_weigh_as_the_solution ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/properties.rs (target/release/build/rust_matching/34edd944d40caff0/out/properties-34edd944d40caff0)
+
+running 5 tests
+test batches_decode_like_single_shots ... ok
+test relabelling_and_scaling_keep_the_answer ... ok
+test solutions_explain_the_syndrome_and_carry_the_weight ... ok
+test many_observables_predict_from_the_solution_edges ... ok
+test decoding_is_deterministic ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+   Doc-tests rust_matching
+
+running 3 tests
+test src/lib.rs - (line 9) ... ok
+test src/lib.rs - Matching::decode_batch (line 719) ... ok
+test src/lib.rs - Matching::decode_to_matched_pairs (line 867) ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.15s; merged doctests compilation took 0.15s
+[exit 0]

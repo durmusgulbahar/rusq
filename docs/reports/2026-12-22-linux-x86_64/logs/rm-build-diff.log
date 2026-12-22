@@ -1,0 +1,3 @@
+$ cargo build --release --example diff_pymatching
+    Finished `release` profile [optimized] target(s) in 0.02s
+[exit 0]

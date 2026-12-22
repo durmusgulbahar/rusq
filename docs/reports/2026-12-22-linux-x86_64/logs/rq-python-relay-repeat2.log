@@ -1,0 +1,35 @@
+$ python -m pytest -q tests -k relay
+F                                                                        [100%]
+=================================== FAILURES ===================================
+________________________ test_relay_bp_matches_relay_bp ________________________
+
+    def test_relay_bp_matches_relay_bp():
+        import relay_bp
+        from scipy.sparse import csr_matrix
+        # Noisy, with few pre-iterations, so that the relay legs and their options matter.
+        noisy = {k: 0.008 for k in NOISE}
+        ours, theirs = both("surface_code:rotated_memory_z", 5, 5, **noisy)
+        dets, _ = theirs.compile_detector_sampler(seed=4).sample(400, separate_observables=True)
+        cols, col_obs, priors = relay_matrices(theirs.detector_error_model())
+        h = np.zeros((theirs.num_detectors, len(cols)), dtype=np.uint8)
+        a = np.zeros((theirs.num_observables, len(cols)), dtype=np.uint8)
+        for j, rows in enumerate(cols):
+            h[rows, j] = 1
+            a[0, j] = col_obs[j] & 1
+        opts = dict(gamma0=0.3, pre_iter=5, num_sets=12, set_max_iter=15, stop_nconv=3)
+        ref = relay_bp.RelayDecoderF64(csr_matrix(h), error_priors=np.array(priors), **opts)
+        runner = relay_bp.ObservableDecoderRunner(ref, csr_matrix(a))
+        expected = runner.decode_observables_batch(dets.astype(np.uint8)).astype(np.uint8)
+        dec = rusq.RelayBpDecoder(ours.detector_error_model(), **opts)
+>       assert np.array_equal(dec.decode_batch(dets), expected)
+E       assert False
+E        +  where False = <function array_equal at 0x7a89ba03e6f0>(array([[1],\n       [0],\n       [1],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [1],\n       [0]...     [0],\n       [0],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [0],\n       [1]], dtype=uint8), array([[1],\n       [0],\n       [1],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [1],\n       [0]...     [0],\n       [0],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [0],\n       [1]], dtype=uint8))
+E        +    where <function array_equal at 0x7a89ba03e6f0> = np.array_equal
+E        +    and   array([[1],\n       [0],\n       [1],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [1],\n       [0]...     [0],\n       [0],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [0],\n       [1]], dtype=uint8) = <built-in method decode_batch of rusq.RelayBpDecoder object at 0x196dd0b0>(array([[False, False,  True, ...,  True, False, False],\n       [False, False, False, ..., False, False, False],\n      ...ue, False,  True, ..., False, False, False],\n       [False, False, False, ..., False, False, False]], shape=(400, 120)))
+E        +      where <built-in method decode_batch of rusq.RelayBpDecoder object at 0x196dd0b0> = <rusq.RelayBpDecoder object at 0x196dd0b0>.decode_batch
+
+tests/test_rusq.py:210: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_rusq.py::test_relay_bp_matches_relay_bp - assert False
+1 failed, 43 deselected in 0.93s
+[exit 1]

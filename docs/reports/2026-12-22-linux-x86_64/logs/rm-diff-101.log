@@ -1,0 +1,7 @@
+$ python -I fuzz/diff_pymatching.py --cases 2000 --seed 101
+qec: 500 cases (0 refused by both), 20019 shots (0 without a perfect matching), 0 fma weights, 0 failed
+dem: 500 cases (20 refused by both), 14400 shots (1294 without a perfect matching), 0 fma weights, 0 failed
+graph: 500 cases (0 refused by both), 14971 shots (3328 without a perfect matching), 0 fma weights, 0 failed
+many: 500 cases (10 refused by both), 14700 shots (3124 without a perfect matching), 0 fma weights, 0 failed
+OK
+[exit 0]

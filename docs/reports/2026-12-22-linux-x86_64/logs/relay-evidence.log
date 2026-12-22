@@ -1,0 +1,5 @@
+$ python -I report/relay_diff.py
+same columns True | priors differing 301 of 1677 | max rel 3.615940562371969e-16
+seed 4, as the test compares: 1 of 400 differ
+shots 4000 differences {'as_test': 8, 'both_stim': 0, 'both_rusq': 0, 'ref_stim_vs_ref_rusq': 8} logical errors {'rusq': 192, 'relay_bp': 196}
+[exit 0]

@@ -1,0 +1,228 @@
+$ python benches/detailed.py --out ~/qec/report/bench-run2
+{"machine": "x86_64", "system": "Linux", "processor": "", "cpus": 12, "python": "3.14.4", "stim": "1.16.0", "pymatching": "2.4.0", "date": "2026-12-22", "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"}
+{"family": "rotated surface code", "d": 5, "p": 0.0005, "mode": "plain", "shots": 100000, "detectors": 120, "pm_us": 0.1311214399902383, "rs_us": 0.12079869000000001, "pm_spread": 0.03915843200904448, "rs_spread": 0.04540893613995316, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 5, "p": 0.0005, "mode": "correlated", "shots": 100000, "detectors": 120, "pm_us": 0.3350818700164382, "rs_us": 0.32880416, "pm_spread": 0.10429352677500277, "rs_spread": 0.027603543702123475, "identical": true, "ler": 1e-05}
+{"family": "rotated surface code", "d": 5, "p": 0.001, "mode": "plain", "shots": 100000, "detectors": 120, "pm_us": 0.2362583200010704, "rs_us": 0.24153554, "pm_spread": 0.03344030377477631, "rs_spread": 0.02818098736111467, "identical": true, "ler": 0.00011}
+{"family": "rotated surface code", "d": 5, "p": 0.001, "mode": "correlated", "shots": 100000, "detectors": 120, "pm_us": 0.6648836499880417, "rs_us": 0.66951603, "pm_spread": 0.020416218694219352, "rs_spread": 0.022473726282550625, "identical": true, "ler": 0.0001}
+{"family": "rotated surface code", "d": 5, "p": 0.002, "mode": "plain", "shots": 100000, "detectors": 120, "pm_us": 0.4867046999970625, "rs_us": 0.5185619899999999, "pm_spread": 0.014919107975117852, "rs_spread": 0.017609620789984994, "identical": true, "ler": 0.00114}
+{"family": "rotated surface code", "d": 5, "p": 0.002, "mode": "correlated", "shots": 100000, "detectors": 120, "pm_us": 1.3760552300118434, "rs_us": 1.4188119599999998, "pm_spread": 0.008335799140096838, "rs_spread": 0.00828655264507355, "identical": true, "ler": 0.00086}
+{"family": "rotated surface code", "d": 5, "p": 0.005, "mode": "plain", "shots": 100000, "detectors": 120, "pm_us": 1.476277959991421, "rs_us": 1.61140309, "pm_spread": 0.007643933131440051, "rs_spread": 0.006024346149168577, "identical": true, "ler": 0.01669}
+{"family": "rotated surface code", "d": 5, "p": 0.005, "mode": "correlated", "shots": 100000, "detectors": 120, "pm_us": 3.8964483399831806, "rs_us": 4.06506776, "pm_spread": 0.006443154842605045, "rs_spread": 0.009207113438128665, "identical": true, "ler": 0.0122}
+{"family": "rotated surface code", "d": 5, "p": 0.01, "mode": "plain", "shots": 100000, "detectors": 120, "pm_us": 3.6179400499895564, "rs_us": 3.8738525499999996, "pm_spread": 0.005962326546304968, "rs_spread": 0.006064846221366996, "identical": true, "ler": 0.0955}
+{"family": "rotated surface code", "d": 5, "p": 0.01, "mode": "correlated", "shots": 100000, "detectors": 120, "pm_us": 9.121564739998576, "rs_us": 9.404401349999999, "pm_spread": 0.004265719875000969, "rs_spread": 0.0028619089082155416, "identical": true, "ler": 0.08096}
+{"family": "rotated surface code", "d": 9, "p": 0.0005, "mode": "plain", "shots": 100000, "detectors": 720, "pm_us": 0.877105939998728, "rs_us": 0.78921614, "pm_spread": 0.011670631261885347, "rs_spread": 0.014858021023239586, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 9, "p": 0.0005, "mode": "correlated", "shots": 100000, "detectors": 720, "pm_us": 2.3557269599950814, "rs_us": 2.1928813000000003, "pm_spread": 0.0029106683914056535, "rs_spread": 0.009345777174532872, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 9, "p": 0.001, "mode": "plain", "shots": 100000, "detectors": 720, "pm_us": 1.7191635099879932, "rs_us": 1.66769486, "pm_spread": 0.0060179616130667515, "rs_spread": 0.009000717313477877, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 9, "p": 0.001, "mode": "correlated", "shots": 100000, "detectors": 720, "pm_us": 4.815767730015068, "rs_us": 4.70162781, "pm_spread": 0.007618758224415884, "rs_spread": 0.016266704445922445, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 9, "p": 0.002, "mode": "plain", "shots": 100000, "detectors": 720, "pm_us": 3.790800760016282, "rs_us": 3.71637006, "pm_spread": 0.0046880965581782156, "rs_spread": 0.0039025553876085137, "identical": true, "ler": 0.00019}
+{"family": "rotated surface code", "d": 9, "p": 0.002, "mode": "correlated", "shots": 100000, "detectors": 720, "pm_us": 10.553560669995932, "rs_us": 10.1301964, "pm_spread": 0.010913759214966335, "rs_spread": 0.014693596661166335, "identical": true, "ler": 4e-05}
+{"family": "rotated surface code", "d": 9, "p": 0.005, "mode": "plain", "shots": 28230, "detectors": 720, "pm_us": 12.969406057370042, "rs_us": 13.270447183846972, "pm_spread": 0.007493670226190116, "rs_spread": 0.0010135823283249285, "identical": true, "ler": 0.007934821112291887}
+{"family": "rotated surface code", "d": 9, "p": 0.005, "mode": "correlated", "shots": 28230, "detectors": 720, "pm_us": 33.6507507615638, "rs_us": 32.29429380092101, "pm_spread": 0.005436161762387601, "rs_spread": 0.0015952508338469688, "identical": true, "ler": 0.0031526744597945447}
+{"family": "rotated surface code", "d": 9, "p": 0.01, "mode": "plain", "shots": 10568, "detectors": 720, "pm_us": 37.11159481466422, "rs_us": 38.37627450794852, "pm_spread": 0.004956071202210069, "rs_spread": 0.004282214694844949, "identical": true, "ler": 0.15546934140802424}
+{"family": "rotated surface code", "d": 9, "p": 0.01, "mode": "correlated", "shots": 10568, "detectors": 720, "pm_us": 90.95846735431861, "rs_us": 89.44063682816049, "pm_spread": 0.0015749320613024978, "rs_spread": 0.0027351516514369507, "identical": true, "ler": 0.10872445117335353}
+{"family": "rotated surface code", "d": 13, "p": 0.0005, "mode": "plain", "shots": 100000, "detectors": 2184, "pm_us": 3.080009910008812, "rs_us": 2.42670099, "pm_spread": 0.008030344284257597, "rs_spread": 0.011557620867002651, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 13, "p": 0.0005, "mode": "correlated", "shots": 100000, "detectors": 2184, "pm_us": 9.073995210001158, "rs_us": 7.050451740000001, "pm_spread": 0.0025595428965743015, "rs_spread": 0.013045314455269146, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 13, "p": 0.001, "mode": "plain", "shots": 62119, "detectors": 2184, "pm_us": 6.061141341616299, "rs_us": 5.393900255960334, "pm_spread": 0.007392977408190245, "rs_spread": 0.005406372143755727, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 13, "p": 0.001, "mode": "correlated", "shots": 62119, "detectors": 2184, "pm_us": 17.724126354269114, "rs_us": 14.634581947552281, "pm_spread": 0.006988840165245148, "rs_spread": 0.0034840745623254026, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 13, "p": 0.002, "mode": "plain", "shots": 31326, "detectors": 2184, "pm_us": 12.910024739800784, "rs_us": 12.072557013343548, "pm_spread": 0.003263638900598203, "rs_spread": 0.004409371996087632, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 13, "p": 0.002, "mode": "correlated", "shots": 31326, "detectors": 2184, "pm_us": 36.05349115750957, "rs_us": 32.45405034156931, "pm_spread": 0.002129886805032597, "rs_spread": 0.008898000629772718, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 13, "p": 0.005, "mode": "plain", "shots": 8208, "detectors": 2184, "pm_us": 46.37287365984586, "rs_us": 45.80450865009747, "pm_spread": 0.00181838174130019, "rs_spread": 0.004245165806788211, "identical": true, "ler": 0.004142300194931774}
+{"family": "rotated surface code", "d": 13, "p": 0.005, "mode": "correlated", "shots": 8208, "detectors": 2184, "pm_us": 128.02163572141794, "rs_us": 111.94398160331383, "pm_spread": 0.0018520661058592078, "rs_spread": 0.0012375034840403924, "identical": true, "ler": 0.0003654970760233918}
+{"family": "rotated surface code", "d": 13, "p": 0.01, "mode": "plain", "shots": 2593, "detectors": 2184, "pm_us": 154.4324947939061, "rs_us": 156.434015811801, "pm_spread": 0.004961946448996271, "rs_spread": 0.004847712208750318, "identical": true, "ler": 0.22020825298881605}
+{"family": "rotated surface code", "d": 13, "p": 0.01, "mode": "correlated", "shots": 2593, "detectors": 2184, "pm_us": 392.529970304939, "rs_us": 350.8648453528731, "pm_spread": 0.011195253248650904, "rs_spread": 0.009427530547007843, "identical": true, "ler": 0.14693405322020825}
+{"family": "rotated surface code", "d": 17, "p": 0.0005, "mode": "plain", "shots": 50594, "detectors": 4896, "pm_us": 7.626538858389469, "rs_us": 5.815355160690992, "pm_spread": 0.007135382375808408, "rs_spread": 0.0030675672032077646, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 17, "p": 0.0005, "mode": "correlated", "shots": 50594, "detectors": 4896, "pm_us": 22.310978495443425, "rs_us": 16.7209650156145, "pm_spread": 0.007978994388515943, "rs_spread": 0.008052842787497587, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 17, "p": 0.001, "mode": "plain", "shots": 26410, "detectors": 4896, "pm_us": 14.753565959807197, "rs_us": 12.400206739871262, "pm_spread": 0.006137587788821572, "rs_spread": 0.02062713102278155, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 17, "p": 0.001, "mode": "correlated", "shots": 26410, "detectors": 4896, "pm_us": 46.86822578570344, "rs_us": 34.645959636501324, "pm_spread": 0.0565538579882323, "rs_spread": 0.007490096768262182, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 17, "p": 0.002, "mode": "plain", "shots": 12236, "detectors": 4896, "pm_us": 31.666944916660636, "rs_us": 28.187644246485778, "pm_spread": 0.007263179237487338, "rs_spread": 0.003712815578560346, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 17, "p": 0.002, "mode": "correlated", "shots": 12236, "detectors": 4896, "pm_us": 103.3034558680015, "rs_us": 76.76009798953906, "pm_spread": 0.008125862861708383, "rs_spread": 0.002352328578811213, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 17, "p": 0.005, "mode": "plain", "shots": 3473, "detectors": 4896, "pm_us": 119.3680112298368, "rs_us": 111.24863029081484, "pm_spread": 0.005243767466993442, "rs_spread": 0.004513548746060723, "identical": true, "ler": 0.0014396775122372588}
+{"family": "rotated surface code", "d": 17, "p": 0.005, "mode": "correlated", "shots": 3473, "detectors": 4896, "pm_us": 358.14028735923677, "rs_us": 267.4199714943852, "pm_spread": 0.006383630447166807, "rs_spread": 0.0062276228629086884, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 17, "p": 0.01, "mode": "plain", "shots": 926, "detectors": 4896, "pm_us": 438.3465010806006, "rs_us": 415.77499028077756, "pm_spread": 0.002205699575021579, "rs_spread": 0.0073227689525258354, "identical": true, "ler": 0.2796976241900648}
+{"family": "rotated surface code", "d": 17, "p": 0.01, "mode": "correlated", "shots": 926, "detectors": 4896, "pm_us": 1154.1022116625852, "rs_us": 931.1691652267818, "pm_spread": 0.011315463926648058, "rs_spread": 0.00208125912243069, "identical": true, "ler": 0.1695464362850972}
+{"family": "rotated surface code", "d": 21, "p": 0.0005, "mode": "plain", "shots": 22871, "detectors": 9240, "pm_us": 15.664459184139725, "rs_us": 11.422985833588386, "pm_spread": 0.010050020791558895, "rs_spread": 0.005210458869916315, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 21, "p": 0.0005, "mode": "correlated", "shots": 22871, "detectors": 9240, "pm_us": 52.003801145561596, "rs_us": 32.513129334091204, "pm_spread": 0.037216228287534056, "rs_spread": 0.006140437360485341, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 21, "p": 0.001, "mode": "plain", "shots": 11559, "detectors": 9240, "pm_us": 31.89680249152566, "rs_us": 25.118505320529454, "pm_spread": 0.007880231348091604, "rs_spread": 0.008115078953212614, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 21, "p": 0.001, "mode": "correlated", "shots": 11559, "detectors": 9240, "pm_us": 106.26132026980727, "rs_us": 68.28353516740202, "pm_spread": 0.011653475524323095, "rs_spread": 0.0016528437200580004, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 21, "p": 0.002, "mode": "plain", "shots": 5458, "detectors": 9240, "pm_us": 71.13328875035961, "rs_us": 55.59387614510809, "pm_spread": 0.0036479110169035695, "rs_spread": 0.007404362823704947, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 21, "p": 0.002, "mode": "correlated", "shots": 5458, "detectors": 9240, "pm_us": 246.08777354321558, "rs_us": 152.1401350311469, "pm_spread": 0.007079199460716523, "rs_spread": 0.0068919279048361365, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 21, "p": 0.005, "mode": "plain", "shots": 1420, "detectors": 9240, "pm_us": 270.9446218304179, "rs_us": 226.89429436619716, "pm_spread": 0.004860805679820191, "rs_spread": 0.010616214292354997, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 21, "p": 0.005, "mode": "correlated", "shots": 1420, "detectors": 9240, "pm_us": 764.7814725343368, "rs_us": 545.3886598591549, "pm_spread": 0.012508111368458816, "rs_spread": 0.006213934033400691, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 21, "p": 0.01, "mode": "plain", "shots": 375, "detectors": 9240, "pm_us": 1051.3565519989545, "rs_us": 949.9727146666667, "pm_spread": 0.00434117742900026, "rs_spread": 0.0032967515294362137, "identical": true, "ler": 0.336}
+{"family": "rotated surface code", "d": 21, "p": 0.01, "mode": "correlated", "shots": 375, "detectors": 9240, "pm_us": 2637.415453335658, "rs_us": 2087.2204613333333, "pm_spread": 0.005574422989305204, "rs_spread": 0.005083539023898233, "identical": true, "ler": 0.17866666666666667}
+{"family": "rotated surface code", "d": 25, "p": 0.0005, "mode": "plain", "shots": 11026, "detectors": 15600, "pm_us": 29.52412361681035, "rs_us": 20.11951460185017, "pm_spread": 0.01045935784072644, "rs_spread": 0.004507988017621863, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 25, "p": 0.0005, "mode": "correlated", "shots": 11026, "detectors": 15600, "pm_us": 103.74873870841822, "rs_us": 57.32816415744604, "pm_spread": 0.010582053954262812, "rs_spread": 0.012761301513494736, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 25, "p": 0.001, "mode": "plain", "shots": 5339, "detectors": 15600, "pm_us": 58.921775425882885, "rs_us": 42.31689136542423, "pm_spread": 0.010698391705036038, "rs_spread": 0.004327448795252986, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 25, "p": 0.001, "mode": "correlated", "shots": 5339, "detectors": 15600, "pm_us": 219.8900284695763, "rs_us": 119.24028282449898, "pm_spread": 0.008377435092695574, "rs_spread": 0.006749007070689986, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 25, "p": 0.002, "mode": "plain", "shots": 2399, "detectors": 15600, "pm_us": 143.1105018760072, "rs_us": 99.00352855356398, "pm_spread": 0.011044643109919972, "rs_spread": 0.003790556304777144, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 25, "p": 0.002, "mode": "correlated", "shots": 2399, "detectors": 15600, "pm_us": 499.6042601083277, "rs_us": 270.8176219258024, "pm_spread": 0.004676289765861039, "rs_spread": 0.008162832981608564, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 25, "p": 0.005, "mode": "plain", "shots": 699, "detectors": 15600, "pm_us": 540.3729628024421, "rs_us": 424.38592989985693, "pm_spread": 0.006316291358285843, "rs_spread": 0.0028672514505642824, "identical": true, "ler": 0.001430615164520744}
+{"family": "rotated surface code", "d": 25, "p": 0.005, "mode": "correlated", "shots": 699, "detectors": 15600, "pm_us": 1584.3427982834794, "rs_us": 999.014321888412, "pm_spread": 0.00759071594332362, "rs_spread": 0.009166448615543846, "identical": true, "ler": 0.0}
+{"family": "rotated surface code", "d": 25, "p": 0.01, "mode": "plain", "shots": 200, "detectors": 15600, "pm_us": 2175.959400001375, "rs_us": 1823.772135, "pm_spread": 0.00891536166022272, "rs_spread": 0.0035895575298938915, "identical": true, "ler": 0.425}
+{"family": "rotated surface code", "d": 25, "p": 0.01, "mode": "correlated", "shots": 200, "detectors": 15600, "pm_us": 5347.145269997782, "rs_us": 3993.342415, "pm_spread": 0.006019560602573706, "rs_spread": 0.005394523624891769, "identical": true, "ler": 0.265}
+{"family": "unrotated surface code", "d": 5, "p": 0.001, "mode": "plain", "shots": 100000, "detectors": 200, "pm_us": 0.4696088800119469, "rs_us": 0.46269514, "pm_spread": 0.021199194580790878, "rs_spread": 0.02376858767092297, "identical": true, "ler": 7e-05}
+{"family": "unrotated surface code", "d": 5, "p": 0.001, "mode": "correlated", "shots": 100000, "detectors": 200, "pm_us": 1.2838626499979, "rs_us": 1.2850819699999998, "pm_spread": 0.013446788872258204, "rs_spread": 0.009890528617407862, "identical": true, "ler": 2e-05}
+{"family": "unrotated surface code", "d": 5, "p": 0.005, "mode": "plain", "shots": 100000, "detectors": 200, "pm_us": 3.1352060599965625, "rs_us": 3.3306375100000003, "pm_spread": 0.0036257616874763718, "rs_spread": 0.006740076016257859, "identical": true, "ler": 0.01178}
+{"family": "unrotated surface code", "d": 5, "p": 0.005, "mode": "correlated", "shots": 100000, "detectors": 200, "pm_us": 8.088259659998585, "rs_us": 8.2543776, "pm_spread": 0.004226573011434019, "rs_spread": 0.009453395977426523, "identical": true, "ler": 0.00669}
+{"family": "unrotated surface code", "d": 9, "p": 0.001, "mode": "plain", "shots": 85987, "detectors": 1296, "pm_us": 3.615786502608658, "rs_us": 3.254188063311896, "pm_spread": 0.00410002379741757, "rs_spread": 0.003788235554034603, "identical": true, "ler": 0.0}
+{"family": "unrotated surface code", "d": 9, "p": 0.001, "mode": "correlated", "shots": 85987, "detectors": 1296, "pm_us": 9.896047042003438, "rs_us": 8.961325409654947, "pm_spread": 0.004506252810444411, "rs_spread": 0.0036796125456637304, "identical": true, "ler": 0.0}
+{"family": "unrotated surface code", "d": 9, "p": 0.005, "mode": "plain", "shots": 13336, "detectors": 1296, "pm_us": 27.329920890805507, "rs_us": 27.361884148170365, "pm_spread": 0.0023815887597596784, "rs_spread": 0.0012608588983915364, "identical": true, "ler": 0.004499100179964007}
+{"family": "unrotated surface code", "d": 9, "p": 0.005, "mode": "correlated", "shots": 13336, "detectors": 1296, "pm_us": 71.77946490691271, "rs_us": 66.77404776544691, "pm_spread": 0.002147942516657927, "rs_spread": 0.0012204127853074399, "identical": true, "ler": 0.0008998200359928015}
+{"family": "unrotated surface code", "d": 13, "p": 0.001, "mode": "plain", "shots": 32723, "detectors": 4056, "pm_us": 12.628225254405843, "rs_us": 10.804336735629374, "pm_spread": 0.004858593052351631, "rs_spread": 0.0025892976798994067, "identical": true, "ler": 0.0}
+{"family": "unrotated surface code", "d": 13, "p": 0.001, "mode": "correlated", "shots": 32723, "detectors": 4056, "pm_us": 40.29903835224674, "rs_us": 29.67617923173303, "pm_spread": 0.008813672651514335, "rs_spread": 0.0013295999301356854, "identical": true, "ler": 0.0}
+{"family": "unrotated surface code", "d": 13, "p": 0.005, "mode": "plain", "shots": 3949, "detectors": 4056, "pm_us": 100.7976244617435, "rs_us": 95.9645788807293, "pm_spread": 0.008514642737454017, "rs_spread": 0.002283522238023373, "identical": true, "ler": 0.0017726006583945303}
+{"family": "unrotated surface code", "d": 13, "p": 0.005, "mode": "correlated", "shots": 3949, "detectors": 4056, "pm_us": 292.5025431755222, "rs_us": 230.02062471511778, "pm_spread": 0.013118180089998321, "rs_spread": 0.0017522369841064713, "identical": true, "ler": 0.0002532286654849329}
+{"family": "repetition code", "d": 25, "p": 0.001, "mode": "plain", "shots": 100000, "detectors": 624, "pm_us": 0.5534207300115668, "rs_us": 0.48150512, "pm_spread": 0.014250658808870694, "rs_spread": 0.020236399563103233, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 25, "p": 0.001, "mode": "correlated", "shots": 100000, "detectors": 624, "pm_us": 1.1302678999891214, "rs_us": 1.18223291, "pm_spread": 0.015904362152535975, "rs_spread": 0.015802351501109858, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 25, "p": 0.01, "mode": "plain", "shots": 67658, "detectors": 624, "pm_us": 5.817813961367772, "rs_us": 5.711875654024653, "pm_spread": 0.00562836154620111, "rs_spread": 0.0030321066629797164, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 25, "p": 0.01, "mode": "correlated", "shots": 67658, "detectors": 624, "pm_us": 13.013771882107633, "rs_us": 13.20563754471016, "pm_spread": 0.006067131498707483, "rs_spread": 0.003134358539980888, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 101, "p": 0.001, "mode": "plain", "shots": 34553, "detectors": 10200, "pm_us": 11.425668914423445, "rs_us": 8.573097299800306, "pm_spread": 0.010166015937468227, "rs_spread": 0.005289747618602856, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 101, "p": 0.001, "mode": "correlated", "shots": 34553, "detectors": 10200, "pm_us": 27.423021647942146, "rs_us": 19.817022313547305, "pm_spread": 0.006651452184113665, "rs_spread": 0.01899354662548002, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 101, "p": 0.01, "mode": "plain", "shots": 2779, "detectors": 10200, "pm_us": 121.1118852107552, "rs_us": 102.44483159409859, "pm_spread": 0.0034194647264467735, "rs_spread": 0.007354242185492977, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 101, "p": 0.01, "mode": "correlated", "shots": 2779, "detectors": 10200, "pm_us": 358.3555084556912, "rs_us": 255.185285354444, "pm_spread": 0.011290055402512359, "rs_spread": 0.005678390662772746, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 401, "p": 0.001, "mode": "plain", "shots": 727, "detectors": 160800, "pm_us": 486.1859491053233, "rs_us": 223.4936946354883, "pm_spread": 0.042653488570342374, "rs_spread": 0.0634478971542551, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 401, "p": 0.001, "mode": "correlated", "shots": 727, "detectors": 160800, "pm_us": 1297.7703246220146, "rs_us": 600.4529037138927, "pm_spread": 0.004843451602176042, "rs_spread": 0.032551714786423006, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 401, "p": 0.01, "mode": "plain", "shots": 200, "detectors": 160800, "pm_us": 4716.892235001069, "rs_us": 2710.904015, "pm_spread": 0.023514147551917743, "rs_spread": 0.04450469818644602, "identical": true, "ler": 0.0}
+{"family": "repetition code", "d": 401, "p": 0.01, "mode": "correlated", "shots": 200, "detectors": 160800, "pm_us": 16947.150429996327, "rs_us": 6771.597935, "pm_spread": 0.030561282390177497, "rs_spread": 0.02769369162199081, "identical": true, "ler": 0.0}
+# rust_matching vs PyMatching: Linux x86_64
+
+2026-12-22; 12 CPUs; Python 3.14.4, stim 1.16.0, PyMatching 2.4.0; rustc 1.100.1 (20ddd0171 2026-11-25). Made by `benches/detailed.py`.
+
+Times are medians of the repeats; *spread* is (max − min) / median of the slower decoder's repeats. Ratio = rust_matching / PyMatching: below 1, rust_matching is faster.
+
+## Summary
+
+- 84 measurements; predictions identical in 84.
+- Ratio: geometric mean 0.83, best 0.40, worst 1.09.
+
+## Decoding: rotated surface code
+
+| d | p | detectors | shots | logical error rate | plain PyMatching µs | plain rust_matching µs | ratio | correlated PyMatching µs | correlated rust_matching µs | ratio | spread | identical |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 5 | 0.0005 | 120 | 100000 | 0 of 100000 | 0.13 | 0.12 | 0.92 | 0.34 | 0.33 | 0.98 | 10% | yes |
+| 5 | 0.001 | 120 | 100000 | 1.10e-04 | 0.24 | 0.24 | 1.02 | 0.66 | 0.67 | 1.01 | 3% | yes |
+| 5 | 0.002 | 120 | 100000 | 1.14e-03 | 0.49 | 0.52 | 1.07 | 1.38 | 1.42 | 1.03 | 2% | yes |
+| 5 | 0.005 | 120 | 100000 | 1.67e-02 | 1.48 | 1.61 | 1.09 | 3.90 | 4.07 | 1.04 | 1% | yes |
+| 5 | 0.01 | 120 | 100000 | 9.55e-02 | 3.62 | 3.87 | 1.07 | 9.12 | 9.40 | 1.03 | 1% | yes |
+| 9 | 0.0005 | 720 | 100000 | 0 of 100000 | 0.88 | 0.79 | 0.90 | 2.36 | 2.19 | 0.93 | 1% | yes |
+| 9 | 0.001 | 720 | 100000 | 0 of 100000 | 1.72 | 1.67 | 0.97 | 4.82 | 4.70 | 0.98 | 2% | yes |
+| 9 | 0.002 | 720 | 100000 | 1.90e-04 | 3.79 | 3.72 | 0.98 | 10.55 | 10.13 | 0.96 | 1% | yes |
+| 9 | 0.005 | 720 | 28230 | 7.93e-03 | 12.97 | 13.27 | 1.02 | 33.65 | 32.29 | 0.96 | 1% | yes |
+| 9 | 0.01 | 720 | 10568 | 1.55e-01 | 37.11 | 38.38 | 1.03 | 90.96 | 89.44 | 0.98 | 0% | yes |
+| 13 | 0.0005 | 2184 | 100000 | 0 of 100000 | 3.08 | 2.43 | 0.79 | 9.07 | 7.05 | 0.78 | 1% | yes |
+| 13 | 0.001 | 2184 | 62119 | 0 of 62119 | 6.06 | 5.39 | 0.89 | 17.72 | 14.63 | 0.83 | 1% | yes |
+| 13 | 0.002 | 2184 | 31326 | 0 of 31326 | 12.91 | 12.07 | 0.94 | 36.05 | 32.45 | 0.90 | 1% | yes |
+| 13 | 0.005 | 2184 | 8208 | 4.14e-03 | 46.37 | 45.80 | 0.99 | 128.02 | 111.94 | 0.87 | 0% | yes |
+| 13 | 0.01 | 2184 | 2593 | 2.20e-01 | 154.43 | 156.43 | 1.01 | 392.53 | 350.86 | 0.89 | 1% | yes |
+| 17 | 0.0005 | 4896 | 50594 | 0 of 50594 | 7.63 | 5.82 | 0.76 | 22.31 | 16.72 | 0.75 | 1% | yes |
+| 17 | 0.001 | 4896 | 26410 | 0 of 26410 | 14.75 | 12.40 | 0.84 | 46.87 | 34.65 | 0.74 | 6% | yes |
+| 17 | 0.002 | 4896 | 12236 | 0 of 12236 | 31.67 | 28.19 | 0.89 | 103.30 | 76.76 | 0.74 | 1% | yes |
+| 17 | 0.005 | 4896 | 3473 | 1.44e-03 | 119.37 | 111.25 | 0.93 | 358.14 | 267.42 | 0.75 | 1% | yes |
+| 17 | 0.01 | 4896 | 926 | 2.80e-01 | 438.35 | 415.77 | 0.95 | 1154.10 | 931.17 | 0.81 | 1% | yes |
+| 21 | 0.0005 | 9240 | 22871 | 0 of 22871 | 15.66 | 11.42 | 0.73 | 52.00 | 32.51 | 0.63 | 4% | yes |
+| 21 | 0.001 | 9240 | 11559 | 0 of 11559 | 31.90 | 25.12 | 0.79 | 106.26 | 68.28 | 0.64 | 1% | yes |
+| 21 | 0.002 | 9240 | 5458 | 0 of 5458 | 71.13 | 55.59 | 0.78 | 246.09 | 152.14 | 0.62 | 1% | yes |
+| 21 | 0.005 | 9240 | 1420 | 0 of 1420 | 270.94 | 226.89 | 0.84 | 764.78 | 545.39 | 0.71 | 1% | yes |
+| 21 | 0.01 | 9240 | 375 | 3.36e-01 | 1051.36 | 949.97 | 0.90 | 2637.42 | 2087.22 | 0.79 | 1% | yes |
+| 25 | 0.0005 | 15600 | 11026 | 0 of 11026 | 29.52 | 20.12 | 0.68 | 103.75 | 57.33 | 0.55 | 1% | yes |
+| 25 | 0.001 | 15600 | 5339 | 0 of 5339 | 58.92 | 42.32 | 0.72 | 219.89 | 119.24 | 0.54 | 1% | yes |
+| 25 | 0.002 | 15600 | 2399 | 0 of 2399 | 143.11 | 99.00 | 0.69 | 499.60 | 270.82 | 0.54 | 1% | yes |
+| 25 | 0.005 | 15600 | 699 | 1.43e-03 | 540.37 | 424.39 | 0.79 | 1584.34 | 999.01 | 0.63 | 1% | yes |
+| 25 | 0.01 | 15600 | 200 | 4.25e-01 | 2175.96 | 1823.77 | 0.84 | 5347.15 | 3993.34 | 0.75 | 1% | yes |
+
+## Decoding: unrotated surface code
+
+| d | p | detectors | shots | logical error rate | plain PyMatching µs | plain rust_matching µs | ratio | correlated PyMatching µs | correlated rust_matching µs | ratio | spread | identical |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 5 | 0.001 | 200 | 100000 | 7.00e-05 | 0.47 | 0.46 | 0.99 | 1.28 | 1.29 | 1.00 | 2% | yes |
+| 5 | 0.005 | 200 | 100000 | 1.18e-02 | 3.14 | 3.33 | 1.06 | 8.09 | 8.25 | 1.02 | 1% | yes |
+| 9 | 0.001 | 1296 | 85987 | 0 of 85987 | 3.62 | 3.25 | 0.90 | 9.90 | 8.96 | 0.91 | 0% | yes |
+| 9 | 0.005 | 1296 | 13336 | 4.50e-03 | 27.33 | 27.36 | 1.00 | 71.78 | 66.77 | 0.93 | 0% | yes |
+| 13 | 0.001 | 4056 | 32723 | 0 of 32723 | 12.63 | 10.80 | 0.86 | 40.30 | 29.68 | 0.74 | 1% | yes |
+| 13 | 0.005 | 4056 | 3949 | 1.77e-03 | 100.80 | 95.96 | 0.95 | 292.50 | 230.02 | 0.79 | 1% | yes |
+
+## Decoding: repetition code
+
+| d | p | detectors | shots | logical error rate | plain PyMatching µs | plain rust_matching µs | ratio | correlated PyMatching µs | correlated rust_matching µs | ratio | spread | identical |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 25 | 0.001 | 624 | 100000 | 0 of 100000 | 0.55 | 0.48 | 0.87 | 1.13 | 1.18 | 1.05 | 2% | yes |
+| 25 | 0.01 | 624 | 67658 | 0 of 67658 | 5.82 | 5.71 | 0.98 | 13.01 | 13.21 | 1.01 | 1% | yes |
+| 101 | 0.001 | 10200 | 34553 | 0 of 34553 | 11.43 | 8.57 | 0.75 | 27.42 | 19.82 | 0.72 | 2% | yes |
+| 101 | 0.01 | 10200 | 2779 | 0 of 2779 | 121.11 | 102.44 | 0.85 | 358.36 | 255.19 | 0.71 | 1% | yes |
+| 401 | 0.001 | 160800 | 727 | 0 of 727 | 486.19 | 223.49 | 0.46 | 1297.77 | 600.45 | 0.46 | 6% | yes |
+| 401 | 0.01 | 160800 | 200 | 0 of 200 | 4716.89 | 2710.90 | 0.57 | 16947.15 | 6771.60 | 0.40 | 4% | yes |
+
+## Load time and memory
+
+From model text to a ready decoder. Memory: peak of the process above an empty model's. Shown at the lowest p of each code and distance; p changes them little.
+
+| code | d | detectors | mode | PyMatching ms | rust_matching ms | PyMatching MB | rust_matching MB |
+|---|---|---|---|---|---|---|---|
+| rotated surface code | 5 | 120 | plain | 2.1 | 0.8 | 0.9 | 0.5 |
+| rotated surface code | 5 | 120 | correlated | 3.3 | 1.9 | 1.2 | 0.8 |
+| rotated surface code | 9 | 720 | plain | 8.4 | 4.2 | 2.8 | 2.2 |
+| rotated surface code | 9 | 720 | correlated | 17.5 | 9.2 | 9.7 | 4.0 |
+| rotated surface code | 13 | 2184 | plain | 20.5 | 9.7 | 7.7 | 5.7 |
+| rotated surface code | 13 | 2184 | correlated | 54.4 | 26.5 | 32.4 | 13.0 |
+| rotated surface code | 17 | 4896 | plain | 41.4 | 19.6 | 16.5 | 11.3 |
+| rotated surface code | 17 | 4896 | correlated | 132.1 | 60.6 | 74.6 | 28.5 |
+| rotated surface code | 21 | 9240 | plain | 72.8 | 36.2 | 31.1 | 19.8 |
+| rotated surface code | 21 | 9240 | correlated | 292.9 | 123.6 | 144.6 | 58.6 |
+| rotated surface code | 25 | 15600 | plain | 120.2 | 58.8 | 52.2 | 32.4 |
+| rotated surface code | 25 | 15600 | correlated | 550.4 | 219.6 | 248.9 | 101.0 |
+| unrotated surface code | 5 | 200 | plain | 3.4 | 1.5 | 1.1 | 0.9 |
+| unrotated surface code | 5 | 200 | correlated | 6.0 | 3.4 | 2.6 | 1.5 |
+| unrotated surface code | 9 | 1296 | plain | 16.5 | 7.1 | 6.2 | 4.2 |
+| unrotated surface code | 9 | 1296 | correlated | 34.1 | 16.6 | 19.0 | 8.4 |
+| unrotated surface code | 13 | 4056 | plain | 40.1 | 18.7 | 15.3 | 11.2 |
+| unrotated surface code | 13 | 4056 | correlated | 113.9 | 52.5 | 62.8 | 26.6 |
+| repetition code | 25 | 624 | plain | 1.5 | 0.6 | 1.2 | 0.6 |
+| repetition code | 25 | 624 | correlated | 2.4 | 1.1 | 1.9 | 1.0 |
+| repetition code | 101 | 10200 | plain | 19.3 | 7.4 | 17.8 | 7.6 |
+| repetition code | 101 | 10200 | correlated | 35.4 | 15.3 | 28.2 | 15.8 |
+| repetition code | 401 | 160800 | plain | 402.3 | 135.0 | 284.8 | 115.3 |
+| repetition code | 401 | 160800 | correlated | 894.5 | 316.4 | 446.4 | 275.5 |
+
+## Latency per shot (rust_matching)
+
+Rotated surface code, one thread. Microseconds.
+
+| d | p | mode | shots | p50 | p90 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|---|
+| 9 | 0.001 | plain | 100000 | 1.4 | 2.9 | 5.4 | 11.6 | 47.5 |
+| 9 | 0.001 | correlated | 100000 | 4.1 | 7.9 | 13.8 | 22.4 | 125.6 |
+| 9 | 0.005 | plain | 28230 | 11.9 | 20.9 | 35.1 | 48.8 | 78.8 |
+| 9 | 0.005 | correlated | 28230 | 30.6 | 49.3 | 74.9 | 99.4 | 168.3 |
+| 17 | 0.001 | plain | 26410 | 12.1 | 16.4 | 23.6 | 37.7 | 67.0 |
+| 17 | 0.001 | correlated | 26410 | 33.9 | 45.3 | 59.2 | 75.7 | 267.6 |
+| 17 | 0.005 | plain | 3473 | 106.3 | 142.7 | 199.4 | 353.9 | 386.1 |
+| 17 | 0.005 | correlated | 3473 | 262.8 | 333.4 | 413.0 | 550.5 | 716.0 |
+| 25 | 0.001 | plain | 5339 | 41.6 | 50.4 | 64.2 | 85.9 | 105.1 |
+| 25 | 0.001 | correlated | 5339 | 119.7 | 142.6 | 172.6 | 219.6 | 362.5 |
+| 25 | 0.005 | plain | 699 | 404.1 | 484.1 | 612.9 | 756.1 | 1289.9 |
+| 25 | 0.005 | correlated | 699 | 978.0 | 1124.8 | 1359.2 | 1922.8 | 2010.6 |
+
+## Threads (rust_matching)
+
+Rotated surface code d = 21: the shots split across threads, one decoder clone each. Median of 3.
+
+| p | mode | threads | shots/s | speedup |
+|---|---|---|---|---|
+| 0.001 | plain | 1 | 41,179 | 1.00 |
+| 0.001 | plain | 2 | 81,359 | 1.98 |
+| 0.001 | plain | 4 | 155,309 | 3.77 |
+| 0.001 | plain | 8 | 193,520 | 4.70 |
+| 0.001 | correlated | 1 | 14,631 | 1.00 |
+| 0.001 | correlated | 2 | 23,023 | 1.57 |
+| 0.001 | correlated | 4 | 46,993 | 3.21 |
+| 0.001 | correlated | 8 | 65,792 | 4.50 |
+| 0.005 | plain | 1 | 4,421 | 1.00 |
+| 0.005 | plain | 2 | 8,695 | 1.97 |
+| 0.005 | plain | 4 | 15,782 | 3.57 |
+| 0.005 | plain | 8 | 21,334 | 4.83 |
+| 0.005 | correlated | 1 | 1,808 | 1.00 |
+| 0.005 | correlated | 2 | 3,550 | 1.96 |
+| 0.005 | correlated | 4 | 6,001 | 3.32 |
+| 0.005 | correlated | 8 | 8,170 | 4.52 |
+
+[exit 0]

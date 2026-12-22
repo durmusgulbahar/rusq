@@ -1,0 +1,4 @@
+$ cargo +1.88 build --release --target-dir target/msrv
+   Compiling rust_matching v0.1.0 (~/qec/rust_matching)
+    Finished `release` profile [optimized] target(s) in 0.84s
+[exit 0]

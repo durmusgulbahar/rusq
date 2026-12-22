@@ -1,0 +1,23 @@
+$ cargo +nightly fuzz build -O -a
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded derive_arbitrary v1.5.0
+  Downloaded arbitrary v1.5.0
+  Downloaded jobserver v0.1.36
+  Downloaded libfuzzer-sys v0.4.13
+   Compiling proc-macro2 v1.0.107
+   Compiling libc v0.2.191
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling find-msvc-tools v0.1.18
+   Compiling shlex v2.0.1
+   Compiling rust_matching v0.1.0 (~/qec/rust_matching)
+   Compiling syn v3.0.10
+   Compiling jobserver v0.1.36
+   Compiling cc v1.14.0
+   Compiling derive_arbitrary v1.5.0
+   Compiling libfuzzer-sys v0.4.13
+   Compiling arbitrary v1.5.0
+   Compiling rust_matching-fuzz v0.0.0 (~/qec/rust_matching/fuzz)
+    Finished `release` profile [optimized + partial debuginfo] target(s) in 11.71s
+[exit 0]

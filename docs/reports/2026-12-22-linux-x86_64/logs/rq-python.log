@@ -1,0 +1,76 @@
+$ maturin develop --release && python -m pytest -q tests
+🐍 Found CPython 3.14 at ~/qec/venv/bin/python
+🔗 Found pyo3 bindings
+📡 Using build options features from pyproject.toml
+Requirement already satisfied: numpy in ~/qec/venv/lib/python3.14/site-packages (2.5.5)
+   Compiling target-lexicon v0.13.6
+   Compiling autocfg v1.5.2
+   Compiling libc v0.2.192
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling num-traits v0.2.19
+   Compiling pyo3-build-config v0.30.1
+   Compiling zerocopy v0.8.66
+   Compiling cfg-if v1.0.5
+   Compiling pyo3-macros-backend v0.30.1
+   Compiling syn v3.0.10
+   Compiling pyo3-ffi v0.30.1
+   Compiling pyo3 v0.30.1
+   Compiling getrandom v0.2.17
+   Compiling matrixmultiply v0.3.11
+   Compiling heck v0.5.0
+   Compiling rand_core v0.6.4
+   Compiling rawpointer v0.2.1
+   Compiling num-complex v0.4.6
+   Compiling num-integer v0.1.47
+   Compiling numpy v0.30.0
+   Compiling once_cell v1.21.4
+   Compiling ndarray v0.17.2
+   Compiling ppv-lite86 v0.2.21
+   Compiling rustc-hash v2.1.5
+   Compiling rust_matching v0.1.0 (https://github.com/OWNER/rust_matching?rev=2bb9f8fb4885991536e3d6bac8ac2539b299b382#2bb9f8fb)
+   Compiling rand_chacha v0.3.1
+   Compiling rand v0.8.8
+   Compiling rusq_stab v0.1.0 (~/qec/rusq/rusq_stab)
+   Compiling pyo3-macros v0.30.1
+   Compiling rusq_decode v0.1.0 (~/qec/rusq/rusq_decode)
+   Compiling rusq_py v0.1.0 (~/qec/rusq/rusq_py)
+    Finished `release` profile [optimized] target(s) in 8.93s
+📦 Built wheel for CPython 3.14 to /tmp/.tmpk6UAOB/rusq-0.1.0-cp314-cp314-linux_x86_64.whl
+✏️ Setting installed package as editable
+🛠 Installed rusq-0.1.0
+......................................F.....                             [100%]
+=================================== FAILURES ===================================
+________________________ test_relay_bp_matches_relay_bp ________________________
+
+    def test_relay_bp_matches_relay_bp():
+        import relay_bp
+        from scipy.sparse import csr_matrix
+        # Noisy, with few pre-iterations, so that the relay legs and their options matter.
+        noisy = {k: 0.008 for k in NOISE}
+        ours, theirs = both("surface_code:rotated_memory_z", 5, 5, **noisy)
+        dets, _ = theirs.compile_detector_sampler(seed=4).sample(400, separate_observables=True)
+        cols, col_obs, priors = relay_matrices(theirs.detector_error_model())
+        h = np.zeros((theirs.num_detectors, len(cols)), dtype=np.uint8)
+        a = np.zeros((theirs.num_observables, len(cols)), dtype=np.uint8)
+        for j, rows in enumerate(cols):
+            h[rows, j] = 1
+            a[0, j] = col_obs[j] & 1
+        opts = dict(gamma0=0.3, pre_iter=5, num_sets=12, set_max_iter=15, stop_nconv=3)
+        ref = relay_bp.RelayDecoderF64(csr_matrix(h), error_priors=np.array(priors), **opts)
+        runner = relay_bp.ObservableDecoderRunner(ref, csr_matrix(a))
+        expected = runner.decode_observables_batch(dets.astype(np.uint8)).astype(np.uint8)
+        dec = rusq.RelayBpDecoder(ours.detector_error_model(), **opts)
+>       assert np.array_equal(dec.decode_batch(dets), expected)
+E       assert False
+E        +  where False = <function array_equal at 0x7676a87ce830>(array([[1],\n       [0],\n       [1],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [1],\n       [0]...     [0],\n       [0],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [0],\n       [1]], dtype=uint8), array([[1],\n       [0],\n       [1],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [1],\n       [0]...     [0],\n       [0],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [0],\n       [1]], dtype=uint8))
+E        +    where <function array_equal at 0x7676a87ce830> = np.array_equal
+E        +    and   array([[1],\n       [0],\n       [1],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [1],\n       [0]...     [0],\n       [0],\n       [1],\n       [0],\n       [0],\n       [1],\n       [1],\n       [0],\n       [1]], dtype=uint8) = <built-in method decode_batch of rusq.RelayBpDecoder object at 0x14999060>(array([[False, False,  True, ...,  True, False, False],\n       [False, False, False, ..., False, False, False],\n      ...ue, False,  True, ..., False, False, False],\n       [False, False, False, ..., False, False, False]], shape=(400, 120)))
+E        +      where <built-in method decode_batch of rusq.RelayBpDecoder object at 0x14999060> = <rusq.RelayBpDecoder object at 0x14999060>.decode_batch
+
+tests/test_rusq.py:210: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_rusq.py::test_relay_bp_matches_relay_bp - assert False
+1 failed, 43 passed in 1.71s
+[exit 1]

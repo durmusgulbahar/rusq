@@ -1,0 +1,10 @@
+$ cargo test --release --test limits -- --ignored
+    Finished `release` profile [optimized] target(s) in 0.02s
+     Running tests/limits.rs (target/release/build/rust_matching/ba89f25ad585325f/out/limits-ba89f25ad585325f)
+
+running 1 test
+test the_table_of_pairs_stops_growing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 13.79s
+
+[exit 0]
