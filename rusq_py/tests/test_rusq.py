@@ -240,3 +240,36 @@ def test_bad_input_raises_value_error():
         m.decode(np.ones(4, dtype=bool))
     assert np.array_equal(m.decode(np.array([1, 0], dtype=np.uint8)), [1])
     assert m.decode_batch(np.zeros((0, 2), dtype=bool)).shape == (0, 1)
+
+
+def test_nonzero_syndrome_entries_are_events_in_every_dtype():
+    m = rusq.Matching("error(0.1) D0 L0\nerror(0.1) D1 L1")
+    for value, dtype in [(256, np.int64), (512, np.uint16), (-256, np.int32), (0.5, float),
+                         (True, bool), (1, np.uint8)]:
+        assert m.decode(np.array([value, 0], dtype=dtype)).tolist() == [1, 0], (value, dtype)
+
+
+def test_bit_packed_shots_must_have_the_width_of_the_model():
+    m = rusq.Matching("error(0.1) D0 L0\nerror(0.1) D9 L1")  # 10 detectors: 2 bytes
+    good = np.array([[1, 0], [0, 2]], dtype=np.uint8)
+    assert m.decode_batch(good, bit_packed_shots=True).tolist() == [[1, 0], [0, 1]]
+    for width in [0, 1, 3]:
+        with pytest.raises(ValueError, match="take 2"):
+            m.decode_batch(np.zeros((2, width), dtype=np.uint8), bit_packed_shots=True)
+
+
+def test_huge_requests_raise_value_error():
+    small = rusq.Circuit("M 0\nDETECTOR rec[-1]")
+    for sampler in [small.compile_sampler(seed=1), small.compile_detector_sampler(seed=1)]:
+        for shots in [10**11, 2**63]:
+            with pytest.raises(ValueError, match="memory"):
+                sampler.sample(shots)
+    with pytest.raises(ValueError, match="memory"):
+        rusq.Circuit("H 16777215").compile_sampler().sample(1)
+    with pytest.raises(ValueError, match="steps"):
+        rusq.Circuit("REPEAT 9000000000000000000 {\nTICK\n}").compile_detector_sampler().sample(1)
+    with pytest.raises(ValueError, match="nested"):
+        rusq.Circuit("REPEAT 1 {\n" * 20000 + "M 0\n" + "}\n" * 20000)
+    for decoder in [rusq.Matching, rusq.BpOsdDecoder, rusq.RelayBpDecoder]:
+        with pytest.raises(ValueError, match="memory|largest supported"):
+            decoder("error(0.1) D4000000000")

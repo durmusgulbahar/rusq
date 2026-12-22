@@ -112,6 +112,13 @@ The design follows a compiler "hourglass": a user-facing builder API on top,
 a backend-agnostic IR in the middle, and pluggable backends (simulators,
 QASM, hardware providers) at the bottom.
 
+## Limits
+
+Circuits and models from outside cannot exhaust the machine: a simulation, analysis or
+decoder that would take more than 4 GiB is refused with an error (set
+`RUSQ_MAX_MEMORY_GIB` to change this), as are `REPEAT` blocks nested more than 256 deep
+and circuits of more than 2^32 steps. See `rusq_stab::limits`.
+
 ## Development
 
 ```sh

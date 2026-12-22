@@ -17,7 +17,8 @@
 //! Not ported yet: the serial-relative and random serial schedules, soft-syndrome BP.
 
 use rusq_stab::Dem;
-use rusq_stab::dem::{DemInstruction, OBSERVABLE_BIT, SEPARATOR};
+use rusq_stab::dem::{DemInstruction, MAX_DETECTOR_ID, OBSERVABLE_BIT, SEPARATOR};
+use rusq_stab::limits::check_memory;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +122,17 @@ impl BpOsd {
                     .to_string(),
             );
         }
+        // The dense columns, the eliminated ones with their combinations (at most as many
+        // again, twice), some vectors per check and column, and the OSD patterns.
+        let columns_bytes = 3 * n as u128 * (m.div_ceil(64) as u128 * 8 + 48);
+        let patterns = match opts.osd_method {
+            OsdMethod::Exhaustive => 1u128 << opts.osd_order.min(100),
+            _ => 0,
+        };
+        check_memory(
+            columns_bytes + 32 * m as u128 + 64 * patterns,
+            "the BP+OSD decoder",
+        )?;
         let mut entries: Vec<(usize, usize)> = Vec::new();
         for (j, rows) in columns.iter().enumerate() {
             let mut sorted = rows.clone();
@@ -583,6 +595,12 @@ impl DemMatrices {
         } else {
             dem
         };
+        let too_large = || "a shifted detector index is past the largest, 2^63 - 1".to_string();
+        let shifted = |t: u64, shift: u64| {
+            t.checked_add(shift)
+                .filter(|&d| d <= MAX_DETECTOR_ID)
+                .ok_or_else(too_large)
+        };
         for inst in &dem.instructions {
             match inst {
                 DemInstruction::Error {
@@ -603,8 +621,9 @@ impl DemMatrices {
                             obs ^= 1 << k;
                             num_observables = num_observables.max(k + 1);
                         } else {
-                            dets.push((t + shift) as usize);
-                            num_detectors = num_detectors.max(t + shift + 1);
+                            let d = shifted(t, shift)?;
+                            dets.push(d as usize);
+                            num_detectors = num_detectors.max(d + 1);
                         }
                     }
                     // XOR of the parts: detectors appearing an even number of times cancel.
@@ -626,12 +645,14 @@ impl DemMatrices {
                     priors[id] = priors[id] * (1.0 - p) + p * (1.0 - priors[id]);
                 }
                 DemInstruction::Detector { target, .. } => {
-                    num_detectors = num_detectors.max(target + shift + 1);
+                    num_detectors = num_detectors.max(shifted(*target, shift)? + 1);
                 }
                 DemInstruction::LogicalObservable { target, .. } => {
                     num_observables = num_observables.max((target & !OBSERVABLE_BIT) + 1);
                 }
-                DemInstruction::ShiftDetectors { shift: s, .. } => shift += s,
+                DemInstruction::ShiftDetectors { shift: s, .. } => {
+                    shift = shift.checked_add(*s).ok_or_else(too_large)?;
+                }
                 DemInstruction::Repeat { .. } => unreachable!("flattened above"),
             }
         }

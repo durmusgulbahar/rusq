@@ -52,31 +52,38 @@ pub fn to_matching_dem(dem: &rusq_stab::Dem) -> rust_matching::Dem {
     let instructions = dem
         .instructions
         .iter()
-        .map(|inst| match inst.clone() {
+        .map(|inst| match inst {
             S::Error {
                 probability,
                 targets,
                 tag,
             } => M::Error {
-                probability,
-                targets,
-                tag,
+                probability: *probability,
+                targets: targets.clone(),
+                tag: tag.clone(),
             },
             S::Detector {
                 coords,
                 target,
                 tag,
             } => M::Detector {
-                coords,
-                target,
-                tag,
+                coords: coords.clone(),
+                target: *target,
+                tag: tag.clone(),
             },
-            S::LogicalObservable { target, tag } => M::LogicalObservable { target, tag },
-            S::ShiftDetectors { coords, shift, tag } => M::ShiftDetectors { coords, shift, tag },
+            S::LogicalObservable { target, tag } => M::LogicalObservable {
+                target: *target,
+                tag: tag.clone(),
+            },
+            S::ShiftDetectors { coords, shift, tag } => M::ShiftDetectors {
+                coords: coords.clone(),
+                shift: *shift,
+                tag: tag.clone(),
+            },
             S::Repeat { count, body, tag } => M::Repeat {
-                count,
-                body: to_matching_dem(&body),
-                tag,
+                count: *count,
+                body: to_matching_dem(body),
+                tag: tag.clone(),
             },
         })
         .collect();

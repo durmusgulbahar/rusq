@@ -5,6 +5,7 @@
 //! `surface_code:rotated_memory_z`, `surface_code:unrotated_memory_x`,
 //! `surface_code:unrotated_memory_z` and `color_code:memory_xyz`.
 
+use crate::circuit::TARGET_VALUE_MASK;
 use crate::circuit::{Circuit, TARGET_RECORD_BIT, Target};
 use crate::gates::Gate;
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,6 +50,7 @@ pub fn generate(
         distance,
     };
     g.validate()?;
+    g.check_size(code)?;
     match code {
         "surface_code" => match task {
             "rotated_memory_x" => g.rotated_surface_code(true),
@@ -123,6 +125,24 @@ impl Gen {
             if !(0.0..=1.0).contains(&p) {
                 return Err(format!("not 0 <= {name} <= 1"));
             }
+        }
+        Ok(())
+    }
+
+    /// Fails if qubit indices or lookbacks would not fit in a target's 24 bits.
+    fn check_size(&self, code: &str) -> Result<(), String> {
+        let d = self.distance as u128;
+        // At least the largest qubit index and the largest lookback of each code.
+        let largest = match code {
+            "repetition_code" => 2 * d,
+            "surface_code" => (2 * d + 1).pow(2),
+            "color_code" => 2 * (3 * d / 2).pow(2),
+            _ => 0,
+        };
+        if largest > TARGET_VALUE_MASK as u128 {
+            return Err(format!(
+                "Distance {d} is too large: qubit indices are below 2^24."
+            ));
         }
         Ok(())
     }

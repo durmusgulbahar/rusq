@@ -2,6 +2,7 @@
 //! (`stim help formats`). Shots are written and read one bit vector at a time; the
 //! bytes are the same as Stim's.
 
+use crate::limits::check_memory;
 use std::io::{self, Write};
 
 /// A result data format.
@@ -52,7 +53,7 @@ impl Layout {
         Layout(vec![('D', num_detectors), ('L', num_observables)])
     }
     pub fn bits(&self) -> usize {
-        self.0.iter().map(|g| g.1).sum()
+        self.0.iter().fold(0, |n, g| n.saturating_add(g.1))
     }
     fn name(&self, mut bit: usize) -> (char, usize) {
         for &(c, n) in &self.0 {
@@ -194,10 +195,24 @@ impl<W: Write> ShotWriter<W> {
     }
 }
 
-/// Reads every shot of `data`; each shot has `layout.bits()` bits.
+/// Reads every shot of `data`; each shot has `layout.bits()` bits, a byte each in the
+/// result. Fails if that would take more than [`limits::max_memory`](crate::limits::max_memory).
 pub fn read_shots(format: Format, data: &[u8], layout: &Layout) -> Result<Vec<Vec<bool>>, String> {
     let n = layout.bits();
     let text = || std::str::from_utf8(data).map_err(|_| "the data is not text".to_string());
+    // `hits` and `dets` lines can be far shorter than the shots they stand for.
+    let num_shots = match format {
+        Format::Zero1 | Format::Hits | Format::Dets => text()?.lines().count() as u128,
+        // A shot takes at least one byte per 255 bits, and one.
+        Format::R8 => data.len() as u128 / (n as u128 / 255 + 1),
+        Format::B8 => data.len() as u128 / n.div_ceil(8).max(1) as u128,
+        Format::Ptb64 => 64 * (data.len() as u128 / (n as u128 * 8).max(1)),
+    };
+    // Even with no shot, one must fit: `n` is then a size other code will use.
+    check_memory(
+        num_shots.max(1) * (n as u128 + std::mem::size_of::<Vec<bool>>() as u128),
+        "reading the shots",
+    )?;
     let mut shots = Vec::new();
     match format {
         Format::Zero1 => {
@@ -263,9 +278,10 @@ pub fn read_shots(format: Format, data: &[u8], layout: &Layout) -> Result<Vec<Ve
                 }
                 let mut shot = vec![false; n];
                 for w in words {
-                    let (c, idx) = w.split_at(1);
-                    let c = c.chars().next().unwrap();
-                    let idx: usize = idx
+                    let mut rest = w.chars();
+                    let c = rest.next().expect("words are not empty");
+                    let idx: usize = rest
+                        .as_str()
                         .parse()
                         .map_err(|_| format!("line {}: bad value '{w}'", k + 1))?;
                     let mut offset = 0;

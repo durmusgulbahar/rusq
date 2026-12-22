@@ -20,6 +20,7 @@ use rand::SeedableRng;
 use rand::distributions::{Distribution, Uniform};
 use rand::rngs::StdRng;
 use rusq_stab::Dem;
+use rusq_stab::limits::check_memory;
 
 /// When Relay-BP stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +135,7 @@ impl RelayBp {
         if opts.stopping == StoppingCriterion::NConv(0) {
             return Err("NConv needs at least 1 converged run".into());
         }
+        check_memory(64 * num_checks as u128, "the Relay-BP decoder")?;
         let mut col_ptr = vec![0];
         let mut col_row = Vec::new();
         let mut row_count = vec![0usize; num_checks];

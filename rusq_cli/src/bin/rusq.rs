@@ -493,11 +493,11 @@ fn cmd_detect(a: &Args) -> Result<Value, String> {
     let batches = shots.div_ceil(BATCH_SHOTS);
     let (per, obs_per) = (layout_bits(nd, no, append).div_ceil(64), no.div_ceil(64));
     // `threads` batches at a time, sampled in parallel and written in order.
-    for group in (0..batches).collect::<Vec<_>>().chunks(threads) {
+    for first in (0..batches).step_by(threads.max(1)) {
+        let group = first..first.saturating_add(threads.max(1)).min(batches);
         let samples: Vec<_> = std::thread::scope(|scope| {
             let handles: Vec<_> = group
-                .iter()
-                .map(|&b| {
+                .map(|b| {
                     let range = b * BATCH_SHOTS..((b + 1) * BATCH_SHOTS).min(shots);
                     let c = &circuit;
                     scope.spawn(move || sample_detectors_range(c, range, seed))

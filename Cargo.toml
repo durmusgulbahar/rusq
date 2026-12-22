@@ -10,7 +10,7 @@ members = [
     "rusq_decode",      # QEC decoders: sparse blossom matching (PyMatching 2 port)
     "rusq_cli",         # Demo / integration tests
 ]
-resolver = "2"
+resolver = "3"
 
 [workspace.package]
 version = "0.1.0"
@@ -33,7 +33,7 @@ rusq_providers  = { path = "rusq_providers", version = "0.1.0" }
 rusq_stab       = { path = "rusq_stab", version = "0.1.0" }
 rusq_decode     = { path = "rusq_decode", version = "0.1.0" }
 # The matching decoder lives in its own repository; pinned to a commit.
-rust_matching   = { git = "https://github.com/durmusgulbahar/rust_matching", rev = "fbd2af5df03a473274a90e0a994ea07d56c5b268" }
+rust_matching   = { git = "https://github.com/durmusgulbahar/rust_matching", rev = "2bb9f8fb4885991536e3d6bac8ac2539b299b382" }
 
 thiserror   = "2"
 ndarray     = "0.15"

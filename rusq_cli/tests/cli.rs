@@ -594,3 +594,105 @@ fn decoder_flags_reach_the_decoder() {
         assert_eq!(out, expected, "{flags:?}");
     }
 }
+
+/// The commands of the 2026-12-22 security review: each aborted, panicked or never ended.
+#[test]
+fn hostile_inputs_end_with_an_error() {
+    let start = std::time::Instant::now();
+    let dem = write_tmp("small.dem", b"error(0.1) D0 L0\n");
+    let huge = write_tmp("huge.dem", b"detector D9223372036854775807\n");
+    let large = write_tmp("large.dem", b"error(0.1) D4000000000\n");
+    let deep = "REPEAT 1 {\n".repeat(20_000) + "M 0\n" + &"}\n".repeat(20_000);
+    let forever: &[u8] = b"REPEAT 9000000000000000000 {\nTICK\n}";
+    let cases: Vec<(Vec<&str>, &[u8])> = vec![
+        (vec!["sample"], b"H 16777215"),
+        (
+            vec!["detect"],
+            b"M 0\nREPEAT 1000000000 {\nDETECTOR rec[-1]\n}",
+        ),
+        (
+            vec!["detect"],
+            b"M 0\nOBSERVABLE_INCLUDE(4000000000000) rec[-1]",
+        ),
+        (
+            vec!["detect"],
+            b"M 0\nOBSERVABLE_INCLUDE(18446744073709551615) rec[-1]",
+        ),
+        (vec!["detect"], b"REPEAT 18446744073709551617 {\nTICK\n}"),
+        (vec!["detect"], forever),
+        (vec!["sample"], forever),
+        (vec!["analyze_errors"], forever),
+        (vec!["sample"], deep.as_bytes()),
+        (vec!["predict", "--dem", &large], b"0\n"),
+        (
+            vec!["predict", "--dem", &large, "--decoder", "bposd"],
+            b"0\n",
+        ),
+        (
+            vec!["predict", "--dem", &huge, "--in_format", "dets"],
+            b"shot\n",
+        ),
+        (
+            vec!["predict", "--dem", &dem, "--in_format", "dets"],
+            "shot é0\n".as_bytes(),
+        ),
+        (
+            vec![
+                "convert",
+                "--dem",
+                &huge,
+                "--in_format",
+                "dets",
+                "--out_format",
+                "01",
+            ],
+            b"shot\n",
+        ),
+        (
+            vec![
+                "gen",
+                "--code",
+                "repetition_code",
+                "--task",
+                "memory",
+                "--distance",
+                "8388610",
+                "--rounds",
+                "1",
+            ],
+            b"",
+        ),
+        (
+            vec!["detect", "--shots", "18446744073709551615"],
+            b"REPEAT 5000000000 {\nTICK\n}",
+        ),
+    ];
+    for (args, stdin) in cases {
+        let (success, _, err) = rusq(&args, stdin);
+        assert!(!success, "{args:?}: accepted");
+        assert!(
+            !err.is_empty() && !err.contains("panicked"),
+            "{args:?}: {err}"
+        );
+        assert!(!err.contains("overflowed its stack"), "{args:?}: {err}");
+        assert!(!err.contains("memory allocation of"), "{args:?}: {err}");
+    }
+    assert!(start.elapsed().as_secs_f64() < 60.0);
+}
+
+/// `RUSQ_MAX_MEMORY_GIB` moves the limit.
+#[test]
+fn the_memory_limit_is_configurable() {
+    let run = |gib: &str| {
+        let circuit = write_tmp("obs.stim", b"M 0\nOBSERVABLE_INCLUDE(200000000) rec[-1]");
+        let out = Command::new(env!("CARGO_BIN_EXE_rusq"))
+            .args(["detect", "--in", &circuit, "--out_format", "dets"])
+            .env("RUSQ_MAX_MEMORY_GIB", gib)
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8(out.stderr).unwrap())
+    };
+    // 200 million rows of 8 bytes, twice: 3.2 GB.
+    let (success, err) = run("1");
+    assert!(!success && err.contains("RUSQ_MAX_MEMORY_GIB"), "{err}");
+}

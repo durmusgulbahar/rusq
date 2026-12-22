@@ -444,7 +444,7 @@ fn hand_written_cases_follow_the_exact_distribution() {
 
 fn leaked_fraction(text: &str, q: usize, shots: usize) -> f64 {
     let c = Circuit::from_stim_str(text).unwrap();
-    let mut sim = FrameSim::for_circuit(&c, shots, Rng::new(9));
+    let mut sim = FrameSim::for_circuit(&c, shots, Rng::new(9)).unwrap();
     sim.run(&c).unwrap();
     sim.leaked_count(q) as f64 / shots as f64
 }

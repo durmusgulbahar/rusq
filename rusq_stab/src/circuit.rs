@@ -6,6 +6,7 @@
 //! circuits in `blocks`.
 
 use crate::gates::*;
+use crate::limits::MAX_BLOCK_DEPTH;
 use std::fmt;
 use std::ops::Range;
 
@@ -144,6 +145,8 @@ pub struct Circuit {
     args: Vec<f64>,
     tags: String,
     blocks: Vec<Circuit>,
+    /// Nesting depth of the REPEAT blocks (0 without any), at most [`MAX_BLOCK_DEPTH`].
+    depth: usize,
 }
 
 /// Sizes of a circuit, counted through REPEAT blocks (with saturating arithmetic).
@@ -332,6 +335,10 @@ impl Circuit {
         if count >= 1 << 63 {
             return Err("Number too large.".to_string());
         }
+        if body.depth >= MAX_BLOCK_DEPTH {
+            return Err(too_deep());
+        }
+        self.depth = self.depth.max(body.depth + 1);
         let g0 = self.tags.len();
         self.tags.push_str(tag);
         self.blocks.push(body);
@@ -345,6 +352,19 @@ impl Circuit {
             line,
         });
         Ok(())
+    }
+
+    /// Steps of running the circuit once, REPEAT blocks counted in full (saturating): one
+    /// per instruction, per target and per iteration of a block.
+    pub fn work(&self) -> u128 {
+        self.items()
+            .map(|item| match item {
+                Item::Instruction(inst) => 1 + inst.targets.len() as u128,
+                Item::Repeat { count, body, .. } => (count as u128)
+                    .saturating_mul(body.work().saturating_add(1))
+                    .saturating_add(1),
+            })
+            .fold(0, u128::saturating_add)
     }
 
     /// Counts qubits, measurements, detectors etc. without unrolling REPEAT blocks.
@@ -481,6 +501,11 @@ impl Circuit {
     }
 }
 
+/// The error for blocks nested deeper than [`MAX_BLOCK_DEPTH`].
+pub(crate) fn too_deep() -> String {
+    format!("REPEAT blocks are nested more than {MAX_BLOCK_DEPTH} deep.")
+}
+
 /// Splits targets joined by combiners (`X0*Y1 Z2` -> `[X0, Y1], [Z2]`).
 fn pauli_products(targets: &[Target]) -> Vec<Vec<Target>> {
     let mut out: Vec<Vec<Target>> = Vec::new();
@@ -580,6 +605,12 @@ pub fn validate(gate: Gate, targets: &[Target], args: &[f64]) -> Result<(), Stri
     {
         return Err(format!(
             "Gate {name} only takes non-negative integer arguments."
+        ));
+    } else if gate == Gate::ObservableInclude && args[0] >= (1u64 << 63) as f64 {
+        // Observable ids share 64 bits with the flag that marks them in error models.
+        return Err(format!(
+            "Gate {name} takes an observable index below 2^63, not {}.",
+            args[0]
         ));
     }
 

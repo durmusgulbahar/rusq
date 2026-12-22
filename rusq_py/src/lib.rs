@@ -13,6 +13,7 @@ use pyo3::types::PyDict;
 use rusq_decode::{
     BpMethod, BpOsd, BpOsdOptions, Decoder, OsdMethod, RelayBp, RelayOptions, StoppingCriterion,
 };
+use rusq_stab::limits::check_memory;
 use rusq_stab::{DemOptions, Noise};
 
 fn err(e: impl ToString) -> PyErr {
@@ -48,6 +49,11 @@ fn rows_to_array(rows: &[&[u64]], shots: usize) -> Array2<bool> {
     Array2::from_shape_fn((shots, n), |(s, r)| {
         packed[s * per + r / 64] >> (r % 64) & 1 == 1
     })
+}
+
+/// Fails if the bool arrays of a sampler's results would take too much memory.
+fn check_results(rows: u64, shots: usize) -> Result<(), String> {
+    check_memory(rows as u128 * shots as u128, "the sampled array")
 }
 
 /// Packs the last axis into bytes, little-endian bits, as `bit_packed=True` in Stim.
@@ -211,6 +217,8 @@ impl DetectorSampler {
         let c = &self.circuit;
         let (dets, obs) = py
             .detach(|| {
+                let n = c.stats();
+                check_results(n.num_detectors.saturating_add(n.num_observables), shots)?;
                 let s = rusq_stab::sample_detectors_parallel(c, shots, seed, all_cores())?;
                 let det_rows: Vec<&[u64]> =
                     (0..s.num_detectors).map(|d| s.detector_row(d)).collect();
@@ -268,6 +276,7 @@ impl MeasurementSampler {
         let c = &self.circuit;
         let a = py
             .detach(|| {
+                check_results(c.stats().num_measurements, shots)?;
                 let s = rusq_stab::sample_measurements(c, shots, seed)?;
                 let rows: Vec<&[u64]> = (0..s.num_measurements).map(|m| s.row(m)).collect();
                 Ok::<_, String>(rows_to_array(&rows, shots))
@@ -409,7 +418,10 @@ fn as_u8_rows<'py>(shots: &Bound<'py, PyAny>) -> PyResult<PyReadonlyArray2<'py, 
 fn as_u8_row<'py>(syndrome: &Bound<'py, PyAny>) -> PyResult<PyReadonlyArray1<'py, u8>> {
     let np = syndrome.py().import("numpy")?;
     let arr = np.call_method1("asarray", (syndrome,))?;
-    let arr = arr.call_method1("astype", (np.getattr("uint8")?,))?;
+    // Not a cast, which would turn 256 into 0.
+    let arr = arr
+        .call_method1("__ne__", (0,))?
+        .call_method1("astype", (np.getattr("uint8")?,))?;
     arr.extract()
         .map_err(|_| err("expected a 1D array of bool or uint8"))
 }
@@ -467,6 +479,14 @@ macro_rules! decoder_methods {
                 let arr = as_u8_rows(shots)?;
                 let view = arr.as_array();
                 let unpacked;
+                let width = self.num_detectors.div_ceil(8);
+                if bit_packed_shots && view.ncols() != width {
+                    return Err(err(format!(
+                        "bit-packed shots have {} bytes each but {} detectors take {width}",
+                        view.ncols(),
+                        self.num_detectors
+                    )));
+                }
                 let view = if bit_packed_shots {
                     unpacked = unpack(view, self.num_detectors);
                     unpacked.view()

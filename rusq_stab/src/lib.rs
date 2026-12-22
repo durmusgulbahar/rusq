@@ -6,6 +6,7 @@
 //! - `dem`: detector error models, equal to Stim's.
 //! - `tableau`: stabilizer tableau simulator, reference samples, measurement sampling.
 //! - `codes`: example QEC circuits, the same as `stim.Circuit.generated`.
+//! - `limits`: the largest circuits and models accepted.
 //! - `css`: CSS codes from parity checks, qLDPC families (bivariate bicycle, hypergraph
 //!   product) and memory-experiment circuits for any CSS code.
 //!
@@ -26,6 +27,7 @@ pub mod dem;
 pub mod formats;
 pub mod frame;
 pub mod gates;
+pub mod limits;
 pub mod rng;
 pub mod tableau;
 pub mod text;

@@ -32,8 +32,9 @@
 // Word loops index several rows of the same buffers at once; iterators would obscure that.
 #![allow(clippy::needless_range_loop)]
 
-use crate::circuit::{Circuit, Instruction, Item, Target};
+use crate::circuit::{Circuit, Instruction, Item, Stats, Target};
 use crate::gates::{Gate, frame_matrix};
+use crate::limits::{MAX_WORK, check_memory, check_work};
 use crate::rng::Rng;
 
 /// Shots simulated together in one pass over the circuit.
@@ -58,14 +59,15 @@ pub struct FrameSim {
     /// Leaked flags, one row per qubit like `x`/`z`; empty until the first leakage.
     leak: Vec<u64>,
     /// Reused buffer of noise hits (trial indices).
-    hits: Vec<u32>,
+    hits: Vec<usize>,
     rng: Rng,
     randomize: bool,
 }
 
 impl FrameSim {
     /// `keep_measurements` is how many of the latest measurement results stay
-    /// readable (at least the circuit's `max_lookback`).
+    /// readable (at least the circuit's `max_lookback`). Allocates what the sizes ask
+    /// for, unchecked: see [`FrameSim::for_circuit`] for circuits from outside.
     pub fn new(
         num_qubits: usize,
         shots: usize,
@@ -104,9 +106,14 @@ impl FrameSim {
     }
 
     /// A simulator sized for `circuit`, keeping only the measurements detectors need.
-    pub fn for_circuit(circuit: &Circuit, shots: usize, rng: Rng) -> FrameSim {
+    /// Fails if it would take more than [`limits::max_memory`](crate::limits::max_memory).
+    pub fn for_circuit(circuit: &Circuit, shots: usize, rng: Rng) -> Result<FrameSim, String> {
         let s = circuit.stats();
-        FrameSim::new(
+        check_memory(
+            frame_bytes(&s, shots, s.max_lookback),
+            "the frame simulator",
+        )?;
+        Ok(FrameSim::new(
             s.num_qubits as usize,
             shots,
             s.max_lookback as usize,
@@ -114,7 +121,7 @@ impl FrameSim {
             s.num_observables as usize,
             rng,
             true,
-        )
+        ))
     }
 
     // ------------------------------------------------------------ frame access
@@ -683,11 +690,9 @@ impl FrameSim {
         let mut hits = std::mem::take(&mut self.hits);
         hits.clear();
         self.rng
-            .for_each_hit(total, targets.len() / arity * shots, |k| {
-                hits.push(k as u32)
-            });
+            .for_each_hit(total, targets.len() / arity * shots, |k| hits.push(k));
         for &k in &hits {
-            let (group, s) = (k as usize / shots, k as usize % shots);
+            let (group, s) = (k / shots, k % shots);
             let index = choose(probs, self.rng.next_f64() * total) + 1;
             if arity == 1 {
                 self.flip(targets[group].value() as usize, s, index);
@@ -734,12 +739,23 @@ pub fn leakage(inst: &Instruction<'_>) -> Option<Leakage> {
     }
 }
 
+/// Memory of a [`FrameSim`] with `shots` shots, keeping `records` measurements: X, Z and
+/// leaked rows per qubit, and a row per record, detector and observable.
+pub(crate) fn frame_bytes(s: &Stats, shots: usize, records: u64) -> u128 {
+    let rows = 3 * s.num_qubits as u128
+        + records as u128
+        + s.num_detectors as u128
+        + s.num_observables as u128;
+    rows * shots.div_ceil(64) as u128 * 8
+}
+
 /// What [`FrameSim::run`] checks before running a circuit.
 fn check_runnable(circuit: &Circuit) -> Result<(), String> {
     if let Some(issue) = circuit.check().into_iter().next() {
         return Err(format!("line {}: {}", issue.line, issue.message));
     }
-    check_leakage(circuit)
+    check_leakage(circuit)?;
+    check_work(circuit.work(), MAX_WORK)
 }
 
 /// Leakage instructions take one probability.
@@ -837,18 +853,27 @@ pub struct DetectorSamples {
 }
 
 impl DetectorSamples {
-    fn zeros(circuit: &Circuit, shots: usize) -> DetectorSamples {
+    /// Room for `shots` shots, for `threads` simulators to fill: checks the memory of all.
+    fn zeros(circuit: &Circuit, shots: usize, threads: usize) -> Result<DetectorSamples, String> {
         let s = circuit.stats();
+        let rows = s.num_detectors as u128 + s.num_observables as u128;
+        let threads = threads.clamp(1, shots.div_ceil(BATCH_SHOTS).max(1));
+        check_memory(
+            (rows * shots.div_ceil(64) as u128 * 8).saturating_add(
+                frame_bytes(&s, shots.min(BATCH_SHOTS), s.max_lookback) * threads as u128,
+            ),
+            "sampling",
+        )?;
         let (nd, no) = (s.num_detectors as usize, s.num_observables as usize);
         let words = shots.div_ceil(64);
-        DetectorSamples {
+        Ok(DetectorSamples {
             shots,
             num_detectors: nd,
             num_observables: no,
             words,
             dets: vec![0; nd * words],
             obs: vec![0; no * words],
-        }
+        })
     }
 
     pub fn detector(&self, shot: usize, d: usize) -> bool {
@@ -954,7 +979,7 @@ pub fn sample_detectors_range(
     range: std::ops::Range<usize>,
     seed: u64,
 ) -> Result<DetectorSamples, String> {
-    let mut out = DetectorSamples::zeros(circuit, range.len());
+    let mut out = DetectorSamples::zeros(circuit, range.len(), 1)?;
     let words = out.words;
     let mut dets: Vec<&mut [u64]> = out.dets.chunks_mut(words.max(1)).collect();
     let mut obs: Vec<&mut [u64]> = out.obs.chunks_mut(words.max(1)).collect();
@@ -970,7 +995,7 @@ pub fn sample_detectors_parallel(
     seed: u64,
     threads: usize,
 ) -> Result<DetectorSamples, String> {
-    let mut out = DetectorSamples::zeros(circuit, shots);
+    let mut out = DetectorSamples::zeros(circuit, shots, threads)?;
     let words = out.words;
     let per_thread = shots.div_ceil(BATCH_SHOTS).div_ceil(threads.max(1)).max(1) * BATCH_SHOTS;
     let starts: Vec<usize> = (0..shots).step_by(per_thread).collect();

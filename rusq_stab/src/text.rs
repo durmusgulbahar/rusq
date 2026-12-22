@@ -7,10 +7,12 @@
 //! - numbers are printed without loss (Stim prints 6 significant digits, so
 //!   `X_ERROR(0.0012345678)` comes back as `X_ERROR(0.00123457)`).
 
+use crate::circuit::too_deep;
 use crate::circuit::{
     Circuit, Item, TARGET_INVERTED_BIT, TARGET_PAULI_X_BIT, TARGET_PAULI_Z_BIT, Target,
 };
 use crate::gates::{Gate, IS_BLOCK};
+use crate::limits::MAX_BLOCK_DEPTH;
 use std::fmt::{self, Write};
 
 /// A parse error with the 1-based line where the failing instruction starts.
@@ -80,7 +82,7 @@ impl Circuit {
         };
         let mut circuit = Circuit::new();
         let mut line = 1;
-        read_operations(&mut r, &mut circuit, false, &mut line)
+        read_operations(&mut r, &mut circuit, 0, &mut line)
             .map_err(|message| ParseError { line, message })?;
         Ok(circuit)
     }
@@ -99,14 +101,16 @@ impl fmt::Display for Circuit {
     }
 }
 
-/// Reads instructions until the end of input (or the closing `}` of a block).
+/// Reads instructions until the end of input (or the closing `}` of a block, inside
+/// `depth` blocks).
 /// `line` is set to the line of the instruction being read, for error reports.
 fn read_operations(
     r: &mut Reader,
     circuit: &mut Circuit,
-    in_block: bool,
+    depth: usize,
     line: &mut usize,
 ) -> Res<()> {
+    let in_block = depth > 0;
     loop {
         // Like Stim, the character that ended the previous instruction is dropped here.
         let mut c = r.next();
@@ -126,7 +130,7 @@ fn read_operations(
                 Err("Uninitiated block. Got a '}' without a '{'.".to_string())
             };
         }
-        read_instruction(r, circuit, c, line)?;
+        read_instruction(r, circuit, c, depth, line)?;
     }
 }
 
@@ -148,6 +152,7 @@ fn read_instruction(
     r: &mut Reader,
     circuit: &mut Circuit,
     first: i32,
+    depth: usize,
     line: &mut usize,
 ) -> Res<()> {
     let start_line = *line;
@@ -182,8 +187,11 @@ fn read_instruction(
             return Err("Repeating 0 times is not supported.".to_string());
         }
         // Stim reads and then ignores parens arguments on REPEAT.
+        if depth == MAX_BLOCK_DEPTH {
+            return Err(too_deep());
+        }
         let mut body = Circuit::new();
-        read_operations(r, &mut body, true, line)?;
+        read_operations(r, &mut body, depth + 1, line)?;
         *line = start_line;
         return circuit.append_repeat_at_line(counts[0], body, &tag, start_line);
     }
@@ -335,10 +343,11 @@ fn read_u63(r: &mut Reader, c: &mut i32) -> Res<u64> {
     }
     let mut v: u64 = 0;
     while is_digit(*c) {
-        v = v * 10 + (*c - b'0' as i32) as u64;
-        if v >= 1 << 63 {
-            return Err("Number too large.".to_string());
-        }
+        v = v
+            .checked_mul(10)
+            .and_then(|v| v.checked_add((*c - b'0' as i32) as u64))
+            .filter(|&v| v < 1 << 63)
+            .ok_or("Number too large.")?;
         *c = r.next();
     }
     Ok(v)

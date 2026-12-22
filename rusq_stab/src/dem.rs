@@ -23,10 +23,13 @@
 
 use crate::circuit::{Circuit, Instruction, Item, TARGET_PAULI_X_BIT, TARGET_PAULI_Z_BIT, Target};
 use crate::gates::{Gate, IS_UNITARY, frame_matrix};
+use crate::limits::{MAX_ANALYSIS_WORK, MAX_BLOCK_DEPTH, check_memory, check_work, max_memory};
 use crate::tableau::{combine_terms, disjoint_pair_segments, products};
 use crate::text::format_number;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::rc::Rc;
 
 pub const OBSERVABLE_BIT: u64 = 1 << 63;
 pub const SEPARATOR: u64 = u64::MAX;
@@ -222,6 +225,10 @@ impl Dem {
                  {MAX_FLATTENED} supported"
             ));
         }
+        check_memory(
+            size * std::mem::size_of::<DemInstruction>() as u128,
+            "the flattened model",
+        )?;
         let shifted = |t: u64, shift: u64| {
             t.checked_add(shift)
                 .filter(|&d| d <= MAX_DETECTOR_ID)
@@ -480,6 +487,11 @@ impl Dem {
                     let [count, "{"] = tokens[..] else {
                         return Err(err("expected 'repeat N {'".into()));
                     };
+                    if stack.len() > MAX_BLOCK_DEPTH {
+                        return Err(err(format!(
+                            "repeat blocks are nested more than {MAX_BLOCK_DEPTH} deep"
+                        )));
+                    }
                     stack.push((Dem::default(), number(count)?, tag));
                     continue;
                 }
@@ -605,6 +617,11 @@ fn describe(targets: &[u64]) -> String {
 
 type Key = (Vec<u64>, String);
 
+/// Rough memory of one instruction, error or record of an [`Analyzer`].
+const ITEM_BYTES: u64 = 128;
+/// Items of a sensitivity list copied or merged in the time of one step.
+const ITEMS_PER_STEP: u64 = 16;
+
 struct Analyzer {
     opts: DemOptions,
     /// `xs[q]`: what a Z error on `q` flips; `zs[q]`: what an X error flips.
@@ -621,6 +638,10 @@ struct Analyzer {
     /// False in a hare: noise is skipped, only sensitivities are tracked.
     accumulate: bool,
     line: usize,
+    /// Steps left of [`MAX_ANALYSIS_WORK`], shared with the hares.
+    work_left: Rc<Cell<u64>>,
+    /// What is left of [`EXTRA_LOOKUPS`].
+    extra_lookups: u64,
 }
 
 impl Analyzer {
@@ -783,12 +804,47 @@ impl Analyzer {
 
     // ---------------------------------------------------- circuit traversal
 
+    /// Steps of undoing one instruction: its targets, and the sensitivities they carry.
+    fn steps(&self, inst: &Instruction<'_>) -> u64 {
+        let lists: usize = inst
+            .targets
+            .iter()
+            .filter_map(|t| {
+                let q = t.value() as usize;
+                Some(self.xs.get(q)?.len() + self.zs.get(q)?.len())
+            })
+            .sum();
+        1 + inst.targets.len() as u64 + lists as u64 / ITEMS_PER_STEP
+    }
+
+    /// Counts `steps` of work, and refuses to go past the limits on work and memory.
+    fn spend(&self, steps: u64) -> Result<(), String> {
+        let left = self.work_left.get();
+        self.work_left.set(left.saturating_sub(steps));
+        if left < steps {
+            return Err(format!(
+                "analyzing the circuit takes more than the {MAX_ANALYSIS_WORK} steps supported"
+            ));
+        }
+        let items = self.reversed.len() + self.errors.len() + self.rec.len();
+        if items as u64 > max_memory() / ITEM_BYTES {
+            return Err(format!(
+                "the error model takes more than {} bytes of memory (set RUSQ_MAX_MEMORY_GIB \
+                 to raise the limit)",
+                max_memory()
+            ));
+        }
+        Ok(())
+    }
+
     fn undo_circuit(&mut self, circuit: &Circuit) -> Result<(), String> {
+        self.spend(1)?;
         let mut chain: Vec<Instruction<'_>> = Vec::new();
         for index in (0..circuit.len()).rev() {
             match circuit.item(index) {
                 Item::Instruction(inst) => {
                     self.line = inst.line;
+                    self.spend(self.steps(&inst))?;
                     match inst.gate {
                         Gate::ElseCorrelatedError => chain.push(inst),
                         Gate::CorrelatedError => {
@@ -1331,13 +1387,19 @@ impl Analyzer {
 
     /// A REPEAT block, run backwards (Stim's `run_loop`).
     fn run_loop(&mut self, body: &Circuit, iterations: u64, tag: &str) -> Result<(), String> {
-        if !self.opts.fold_loops {
+        // A single iteration is never folded. (Looking for a period doubles the work, and
+        // does so again in every nested block.)
+        if !self.opts.fold_loops || iterations == 1 {
             for _ in 0..iterations {
                 self.undo_circuit(body)?;
             }
             return Ok(());
         }
         // The hare runs ahead without noise; the tortoise (self) follows at half speed.
+        // Copying and comparing the sensitivities is work too.
+        let items: usize = self.xs.iter().chain(&self.zs).map(|v| 1 + v.len()).sum();
+        let compare = items as u64 / ITEMS_PER_STEP;
+        self.spend(compare)?;
         let mut hare = Analyzer {
             opts: DemOptions {
                 decompose_errors: false,
@@ -1354,9 +1416,12 @@ impl Analyzer {
             reversed: Vec::new(),
             accumulate: false,
             line: self.line,
+            work_left: self.work_left.clone(),
+            extra_lookups: 0,
         };
         let (mut hare_iter, mut tortoise_iter) = (0u64, 0u64);
         while hare_iter < iterations {
+            self.spend(compare)?;
             if hare.undo_circuit(body).is_err() {
                 // Folding is abandoned; the tortoise will meet the error itself.
                 hare_iter = iterations;
@@ -1500,6 +1565,7 @@ impl Analyzer {
                 }
             }
         }
+        let mut extra_lookups = self.extra_lookups;
         let mut rewrites: Vec<(Key, Key)> = Vec::new();
         for ((targets, tag), &p) in &self.errors {
             if p == 0.0 || targets.is_empty() || is_graphlike(targets) {
@@ -1507,7 +1573,7 @@ impl Analyzer {
             }
             let mut tail: Vec<u64> = Vec::new();
             for problem in targets.split(|&t| t == SEPARATOR) {
-                if brute_force_decomposition(problem, &known, &mut tail)? {
+                if brute_force_decomposition(problem, &known, &mut tail, &mut extra_lookups)? {
                     continue;
                 }
                 if !self.opts.block_decomposition_from_introducing_remnant_edges
@@ -1530,6 +1596,7 @@ impl Analyzer {
             }
             rewrites.push(((targets.clone(), tag.clone()), (tail, tag.clone())));
         }
+        self.extra_lookups = extra_lookups;
         for (old, new) in rewrites {
             let p = self.errors.remove(&old).unwrap_or(0.0);
             self.add_error(p, &new.0, &new.1);
@@ -1647,67 +1714,94 @@ fn observable_masks(targets: &[u64]) -> Result<(u64, u64), String> {
     Ok((obs, used))
 }
 
-fn brute_force_helper(
-    start: usize,
-    mut used: u64,
-    remaining_obs: u64,
-    problem: &[u64],
-    known: &BTreeMap<Vec<u64>, Vec<u64>>,
-    out: &mut Vec<Vec<u64>>,
-) -> bool {
-    let mut start = start;
-    loop {
-        if start >= problem.len() {
-            return remaining_obs == 0;
-        }
-        if (used >> start) & 1 == 0 {
-            break;
-        }
-        start += 1;
-    }
-    used |= 1 << start;
-    let mut key = vec![problem[start]];
-    for k in start + 1..=problem.len() {
-        if k < problem.len() {
-            if (used >> k) & 1 == 1 {
-                continue;
-            }
-            key.push(problem[k]);
-            used ^= 1 << k;
-        }
-        if let Some(found) = known.get(&key) {
-            let change = observable_masks(found).map(|m| m.0).unwrap_or(0);
-            if brute_force_helper(start + 1, used, remaining_obs ^ change, problem, known, out) {
-                out.push(found.clone());
-                return true;
-            }
-        }
-        if k < problem.len() {
-            key.pop();
-            used ^= 1 << k;
-        }
-    }
-    false
+/// Known-part lookups each problem of [`brute_force_decomposition`] gets for free.
+const FREE_LOOKUPS: u64 = 1 << 10;
+/// Lookups all problems of an analysis may take beyond [`FREE_LOOKUPS`]: about a second.
+const EXTRA_LOOKUPS: u64 = 1 << 22;
+
+/// Exhaustive search for known parts that add up to a problem (Stim's
+/// `brute_force_decomposition_into_known_graphlike_errors`), in Stim's order. The search
+/// is exponential in Stim; states that failed are remembered here, which finds the same
+/// answer, and the lookups are limited.
+struct PartSearch<'a> {
+    problem: &'a [u64],
+    known: &'a BTreeMap<Vec<u64>, Vec<u64>>,
+    out: Vec<Vec<u64>>,
+    /// `(used, remaining_obs)` that cannot be completed.
+    failed: HashSet<(u64, u64)>,
+    lookups_left: u64,
 }
 
+impl PartSearch<'_> {
+    fn run(&mut self, start: usize, mut used: u64, remaining_obs: u64) -> bool {
+        let problem = self.problem;
+        // Terms before `start` are used, so the state is `(used, remaining_obs)`.
+        let Some(start) = (start..problem.len()).find(|&k| (used >> k) & 1 == 0) else {
+            return remaining_obs == 0;
+        };
+        let state = (used, remaining_obs);
+        if self.failed.contains(&state) {
+            return false;
+        }
+        used |= 1 << start;
+        let mut key = vec![problem[start]];
+        for k in start + 1..=problem.len() {
+            if k < problem.len() {
+                if (used >> k) & 1 == 1 {
+                    continue;
+                }
+                key.push(problem[k]);
+                used ^= 1 << k;
+            }
+            if self.lookups_left == 0 {
+                return false;
+            }
+            self.lookups_left -= 1;
+            if let Some(found) = self.known.get(&key) {
+                let change = observable_masks(found).map(|m| m.0).unwrap_or(0);
+                if self.run(start + 1, used, remaining_obs ^ change) {
+                    self.out.push(found.clone());
+                    return true;
+                }
+            }
+            if k < problem.len() {
+                key.pop();
+                used ^= 1 << k;
+            }
+        }
+        self.failed.insert(state);
+        false
+    }
+}
+
+/// `extra_lookups` is what is left of [`EXTRA_LOOKUPS`]. A search that runs out counts as
+/// one that found nothing.
 fn brute_force_decomposition(
     problem: &[u64],
     known: &BTreeMap<Vec<u64>, Vec<u64>>,
     tail: &mut Vec<u64>,
+    extra_lookups: &mut u64,
 ) -> Result<bool, String> {
     if problem.len() >= 64 {
         return Err("not implemented: decomposing errors with more than 64 terms".into());
     }
     let (obs, used) = observable_masks(problem)?;
-    let mut out = Vec::new();
-    if !brute_force_helper(0, used, obs, problem, known, &mut out) {
-        return Ok(false);
+    let mut search = PartSearch {
+        problem,
+        known,
+        out: Vec::new(),
+        failed: HashSet::new(),
+        lookups_left: FREE_LOOKUPS + *extra_lookups,
+    };
+    let found = search.run(0, used, obs);
+    *extra_lookups = (*extra_lookups).min(search.lookups_left);
+    if found {
+        for part in search.out.iter().rev() {
+            tail.extend_from_slice(part);
+            tail.push(SEPARATOR);
+        }
     }
-    for part in out.iter().rev() {
-        tail.extend_from_slice(part);
-        tail.push(SEPARATOR);
-    }
-    Ok(true)
+    Ok(found)
 }
 
 /// Stim's `decompose_and_append_component_to_tail`. Note: on failure Stim discards
@@ -1834,6 +1928,13 @@ pub fn detector_error_model(circuit: &Circuit, opts: &DemOptions) -> Result<Dem,
     }
     let s = circuit.stats();
     let n = s.num_qubits as usize;
+    // Two lists of sensitivities per qubit; without folding, a line per detector too.
+    let mut bytes = 2 * n as u128 * std::mem::size_of::<Vec<u64>>() as u128;
+    if !opts.fold_loops {
+        check_work(circuit.work(), MAX_ANALYSIS_WORK)?;
+        bytes += s.num_detectors as u128 * ITEM_BYTES as u128;
+    }
+    check_memory(bytes, "the error model")?;
     let mut a = Analyzer {
         opts: *opts,
         xs: vec![Vec::new(); n],
@@ -1845,6 +1946,8 @@ pub fn detector_error_model(circuit: &Circuit, opts: &DemOptions) -> Result<Dem,
         reversed: Vec::new(),
         accumulate: true,
         line: 0,
+        work_left: Rc::new(Cell::new(MAX_ANALYSIS_WORK)),
+        extra_lookups: EXTRA_LOOKUPS,
     };
     a.undo_circuit(circuit)?;
     // Implicit Z-basis initialization at the start.
@@ -1943,7 +2046,127 @@ mod tests {
             reversed: Vec::new(),
             accumulate: true,
             line: 0,
+            work_left: Rc::new(Cell::new(MAX_ANALYSIS_WORK)),
+            extra_lookups: EXTRA_LOOKUPS,
         }
+    }
+
+    /// Stim's search as it is: exponential, nothing remembered.
+    fn plain_search(
+        start: usize,
+        mut used: u64,
+        remaining_obs: u64,
+        problem: &[u64],
+        known: &BTreeMap<Vec<u64>, Vec<u64>>,
+        out: &mut Vec<Vec<u64>>,
+    ) -> bool {
+        let Some(start) = (start..problem.len()).find(|&k| (used >> k) & 1 == 0) else {
+            return remaining_obs == 0;
+        };
+        used |= 1 << start;
+        for k in start + 1..=problem.len() {
+            let (mut key, mut used) = (vec![problem[start]], used);
+            if k < problem.len() {
+                if (used >> k) & 1 == 1 {
+                    continue;
+                }
+                key.push(problem[k]);
+                used |= 1 << k;
+            }
+            if let Some(found) = known.get(&key) {
+                let change = observable_masks(found).unwrap().0;
+                if plain_search(start + 1, used, remaining_obs ^ change, problem, known, out) {
+                    out.push(found.clone());
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn remembering_failed_states_keeps_the_answer_of_the_search() {
+        let mut rng = crate::rng::Rng::new(3);
+        let (mut solved, mut unsolved) = (0, 0);
+        for case in 0..4000 {
+            let n = 3 + rng.next_u64() % 9;
+            let density = [0.15, 0.4, 0.9][case % 3];
+            let mut known = BTreeMap::new();
+            for a in 0..n {
+                for b in a..n {
+                    if rng.next_f64() < density * if a == b { 0.2 } else { 1.0 } {
+                        let key = if a == b { vec![a] } else { vec![a, b] };
+                        let mut part = key.clone();
+                        part.extend(
+                            (0..2)
+                                .filter(|_| rng.next_f64() < 0.4)
+                                .map(|k| k | OBSERVABLE_BIT),
+                        );
+                        known.insert(key, part);
+                    }
+                }
+            }
+            let mut problem: Vec<u64> = (0..n).collect();
+            problem.extend(
+                (0..2)
+                    .filter(|_| rng.next_f64() < 0.5)
+                    .map(|k| k | OBSERVABLE_BIT),
+            );
+            let (obs, used) = observable_masks(&problem).unwrap();
+            let mut expected = Vec::new();
+            let found = plain_search(0, used, obs, &problem, &known, &mut expected);
+            let expected: Vec<u64> = expected
+                .iter()
+                .rev()
+                .flat_map(|p| p.iter().copied().chain([SEPARATOR]))
+                .collect();
+            let (mut tail, mut extra) = (Vec::new(), EXTRA_LOOKUPS);
+            let got = brute_force_decomposition(&problem, &known, &mut tail, &mut extra).unwrap();
+            assert_eq!((got, &tail), (found, &expected), "case {case}");
+            *if found { &mut solved } else { &mut unsolved } += 1;
+        }
+        assert!(solved > 500 && unsolved > 500, "{solved} {unsolved}");
+    }
+
+    #[test]
+    fn loops_that_never_repeat_run_out_of_work() {
+        // Qubit 0 is sensitive to every later detector, so no period is found, and each
+        // iteration costs more than the one before.
+        let text = "REPEAT 1000000000000000 {\nM 0\nDETECTOR rec[-1]\n}";
+        let circuit = Circuit::from_stim_str(text).unwrap();
+        for fold_loops in [false, true] {
+            let mut a = analyzer(1 << 50, 1 << 50, &[], vec![Vec::new()]);
+            a.opts.fold_loops = fold_loops;
+            a.work_left = Rc::new(Cell::new(1 << 24));
+            let e = a.undo_circuit(&circuit).unwrap_err();
+            assert!(e.contains("steps"), "{e}");
+            assert!(
+                a.detectors > (1 << 50) - (1 << 20),
+                "sensitivities are not free"
+            );
+        }
+    }
+
+    #[test]
+    fn exhausted_searches_find_nothing_and_leave_easy_ones_alone() {
+        // 41 detectors, all pairs known: no exact cover, far too many states.
+        let known: BTreeMap<Vec<u64>, Vec<u64>> = (0..41u64)
+            .flat_map(|a| (a + 1..41).map(move |b| (vec![a, b], vec![a, b])))
+            .collect();
+        let hard: Vec<u64> = (0..41).collect();
+        let easy: Vec<u64> = (0..40).collect();
+        let (mut tail, mut extra) = (Vec::new(), 5000);
+        assert!(!brute_force_decomposition(&hard, &known, &mut tail, &mut extra).unwrap());
+        assert!(tail.is_empty());
+        assert_eq!(extra, 0);
+        assert!(brute_force_decomposition(&easy, &known, &mut tail, &mut extra).unwrap());
+        assert_eq!(tail.len(), 60); // 20 pairs and separators
+        let (mut tail, mut extra) = (Vec::new(), 5000);
+        brute_force_decomposition(&easy, &known, &mut tail, &mut extra).unwrap();
+        assert_eq!(
+            extra, 5000,
+            "an easy search takes none of the shared lookups"
+        );
     }
 
     #[test]

@@ -248,7 +248,7 @@ fn runs_reject_what_stim_rejects_at_sampling_time() {
         "DETECTOR rec[-0]",
     ] {
         let c = Circuit::from_stim_str(text).unwrap();
-        let mut sim = FrameSim::for_circuit(&c, 64, Rng::new(1));
+        let mut sim = FrameSim::for_circuit(&c, 64, Rng::new(1)).unwrap();
         assert!(sim.run(&c).is_err(), "{text}");
     }
 }

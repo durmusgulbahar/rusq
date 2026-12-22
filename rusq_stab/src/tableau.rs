@@ -21,6 +21,7 @@
 use crate::circuit::{Circuit, Instruction, Item, TARGET_PAULI_X_BIT, TARGET_PAULI_Z_BIT, Target};
 use crate::frame::FrameSim;
 use crate::gates::{Gate, TARGETS_PAIRS, tableau};
+use crate::limits::{MAX_WORK, check_memory, check_work};
 use crate::rng::Rng;
 use std::sync::OnceLock;
 
@@ -149,6 +150,7 @@ fn conjugate_local(images: &[&str], p: u8) -> (u8, bool) {
 
 impl TableauSim {
     /// `|0...0>` on `num_qubits` qubits. Random results come from `rng`, or are 0 without one.
+    /// Takes about `num_qubits^2 / 2` bytes, unchecked (see [`TableauSim::memory`]).
     pub fn new(num_qubits: usize, rng: Option<Rng>) -> TableauSim {
         let words = num_qubits.div_ceil(64).max(1);
         let n = num_qubits;
@@ -166,6 +168,12 @@ impl TableauSim {
             sim.zs[(n + q) * words + q / 64] |= 1 << (q % 64);
         }
         sim
+    }
+
+    /// Bytes a simulator of `num_qubits` qubits takes: 2n rows of n bits, for X and for Z.
+    pub fn memory(num_qubits: u64) -> u128 {
+        let n = num_qubits as u128;
+        2 * n * (2 * n.div_ceil(64) * 8 + 1)
     }
 
     fn bit(v: &[u64], row: usize, words: usize, col: usize) -> bool {
@@ -434,6 +442,10 @@ impl TableauSim {
         if circuit.stats().num_qubits as usize > self.num_qubits {
             return Err("simulator has too few qubits for this circuit".to_string());
         }
+        check_work(circuit.work(), MAX_WORK)?;
+        let results = circuit.stats().num_measurements;
+        check_memory(results as u128, "the measurement record")?;
+        self.record.reserve_exact(results as usize);
         self.run_items(circuit);
         Ok(())
     }
@@ -705,7 +717,9 @@ pub(crate) fn combine_terms(terms: &[Term], negative: bool) -> Option<(Vec<Term>
 /// Reference sample: the measurement results of a noiseless run in which every
 /// random result is 0. Equal to Stim's `Circuit.reference_sample()`.
 pub fn reference_sample(circuit: &Circuit) -> Result<Vec<bool>, String> {
-    let mut sim = TableauSim::new(circuit.stats().num_qubits as usize, None);
+    let n = circuit.stats().num_qubits;
+    check_memory(TableauSim::memory(n), &format!("a tableau of {n} qubits"))?;
+    let mut sim = TableauSim::new(n as usize, None);
     sim.run(circuit)?;
     Ok(sim.record)
 }
@@ -745,6 +759,12 @@ pub fn sample_measurements(
     let s = circuit.stats();
     let nm = reference.len();
     let words = shots.div_ceil(64);
+    let batch = shots.min(crate::frame::BATCH_SHOTS);
+    check_memory(
+        (nm as u128 * words as u128 * 8)
+            .saturating_add(crate::frame::frame_bytes(&s, batch, nm as u64)),
+        "sampling",
+    )?;
     let mut bits = vec![0u64; nm * words];
     for (b, start) in (0..shots).step_by(crate::frame::BATCH_SHOTS).enumerate() {
         let n = crate::frame::BATCH_SHOTS.min(shots - start);
