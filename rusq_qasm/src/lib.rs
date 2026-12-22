@@ -1,4 +1,5 @@
 use rusq_core::{Gate, QuantumCircuit};
+use std::collections::HashSet;
 use std::fmt::Write;
 
 /// The Universal Backend Trait
@@ -12,6 +13,7 @@ pub struct OpenQasm3Generator;
 impl QuantumBackend for OpenQasm3Generator {
     fn generate(&self, circuit: &QuantumCircuit) -> Result<String, String> {
         circuit.validate().map_err(|e| e.to_string())?;
+        check_names(circuit)?;
         let mut code = String::new();
 
         writeln!(&mut code, "OPENQASM 3.0;\ninclude \"stdgates.inc\";\n").unwrap();
@@ -56,6 +58,139 @@ impl QuantumBackend for OpenQasm3Generator {
 
         Ok(code)
     }
+}
+
+/// OpenQASM 3 keywords, types and built-in constants and functions, and the gates this
+/// generator uses from `stdgates.inc`: names a program cannot declare again.
+const RESERVED: &[&str] = &[
+    "OPENQASM",
+    "include",
+    "defcalgrammar",
+    "def",
+    "cal",
+    "defcal",
+    "gate",
+    "extern",
+    "box",
+    "let",
+    "break",
+    "continue",
+    "if",
+    "else",
+    "end",
+    "return",
+    "for",
+    "while",
+    "in",
+    "switch",
+    "case",
+    "default",
+    "nop",
+    "pragma",
+    "input",
+    "output",
+    "const",
+    "readonly",
+    "mutable",
+    "qreg",
+    "qubit",
+    "creg",
+    "bool",
+    "bit",
+    "int",
+    "uint",
+    "float",
+    "angle",
+    "complex",
+    "array",
+    "void",
+    "duration",
+    "stretch",
+    "gphase",
+    "inv",
+    "pow",
+    "ctrl",
+    "negctrl",
+    "durationof",
+    "delay",
+    "reset",
+    "measure",
+    "barrier",
+    "true",
+    "false",
+    "im",
+    "pi",
+    "tau",
+    "euler",
+    "arccos",
+    "arcsin",
+    "arctan",
+    "ceiling",
+    "cos",
+    "exp",
+    "floor",
+    "log",
+    "mod",
+    "popcount",
+    "real",
+    "imag",
+    "rotl",
+    "rotr",
+    "sin",
+    "sizeof",
+    "sqrt",
+    "tan",
+    "U",
+    "CX",
+    "h",
+    "x",
+    "y",
+    "z",
+    "s",
+    "sdg",
+    "t",
+    "tdg",
+    "rx",
+    "ry",
+    "rz",
+    "cx",
+    "cz",
+    "cp",
+    "swap",
+    "ccx",
+];
+
+/// Register and parameter names go into the program as they are, so a name such as
+/// `q; reset r` would add statements to it. Each must be a new identifier.
+fn check_names(circuit: &QuantumCircuit) -> Result<(), String> {
+    let params = circuit.parameters();
+    let mut names: Vec<&str> = Vec::new();
+    if circuit.registers.is_empty() {
+        names.push("q");
+    }
+    if circuit.classical_registers.is_empty() {
+        names.push("c");
+    }
+    names.extend(circuit.registers.iter().map(|r| r.name.as_str()));
+    names.extend(circuit.classical_registers.iter().map(|r| r.name.as_str()));
+    names.extend(params.iter().map(|p| p.name.as_str()));
+    let mut seen = HashSet::new();
+    for name in names {
+        let letter = |c: char| c.is_ascii_alphabetic() || c == '_';
+        if !name.starts_with(letter) || !name.chars().all(|c| letter(c) || c.is_ascii_digit()) {
+            return Err(format!(
+                "{name:?} is not a valid name: use letters, digits and '_', not starting with \
+                 a digit"
+            ));
+        }
+        if RESERVED.contains(&name) {
+            return Err(format!("{name:?} is a reserved word of OpenQASM 3"));
+        }
+        if !seen.insert(name) {
+            return Err(format!("the name {name:?} is used twice"));
+        }
+    }
+    Ok(())
 }
 
 fn indent(level: usize) -> String {
@@ -393,6 +528,72 @@ mod tests {
             .bind(&std::collections::HashMap::from([("theta", 1.0)]))
             .unwrap();
         assert!(!emit(&bound).contains("input"));
+    }
+
+    #[test]
+    fn names_cannot_add_statements() {
+        let bad = [
+            "q; reset r; qubit[5] r",
+            "q\nreset r",
+            "",
+            "1q",
+            "q r",
+            "q[0]",
+            "q//",
+            "é",
+            "qubit",
+            "measure",
+            "pi",
+            "cx",
+            "$0",
+            "q-r",
+            "\"",
+        ];
+        for name in bad {
+            let mut a = QuantumCircuit::new();
+            a.add_register(name, 1);
+            let mut b = QuantumCircuit::new();
+            b.add_classical_register(name, 1);
+            let mut c = QuantumCircuit::new();
+            c.num_qubits = 1;
+            c.rx(0, Parameter::new(name));
+            // A parameter only used inside an `if` is declared too.
+            let mut d = QuantumCircuit::new();
+            let bit = d.add_classical_register("m", 1);
+            d.add_register("data", 1);
+            d.if_true(bit, c.clone());
+            for (what, qc) in [("register", a), ("bits", b), ("parameter", c), ("if", d)] {
+                let e = OpenQasm3Generator.generate(&qc).unwrap_err();
+                assert!(
+                    e.contains("name") || e.contains("reserved"),
+                    "{what} {name:?}: {e}"
+                );
+            }
+        }
+        for name in ["_", "q_1", "Theta", "register", "IF", "x1"] {
+            let mut qc = QuantumCircuit::new();
+            qc.add_register(name, 1);
+            assert!(emit(&qc).contains(&format!("qubit[1] {name};")));
+        }
+        // One name for two things.
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("a", 1);
+        qc.add_classical_register("a", 1);
+        assert!(
+            OpenQasm3Generator
+                .generate(&qc)
+                .unwrap_err()
+                .contains("twice")
+        );
+        let mut qc = QuantumCircuit::new();
+        qc.num_qubits = 1;
+        qc.rx(0, Parameter::new("q")); // the default register
+        assert!(
+            OpenQasm3Generator
+                .generate(&qc)
+                .unwrap_err()
+                .contains("twice")
+        );
     }
 
     /// Referencing a qubit outside every register is a user error, not valid QASM.

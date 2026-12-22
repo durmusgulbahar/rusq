@@ -268,6 +268,20 @@ fn parse_results(raw: JobResults) -> Result<SimulationResult, ProviderError> {
     })
 }
 
+/// The API path of a job. The id goes into the URL as it is, so one such as `../backends`
+/// or `x?y` would call something else.
+fn job_path(job_id: &JobId) -> Result<String, ProviderError> {
+    let id = &job_id.0;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(ProviderError::InvalidJobId(id.clone()));
+    }
+    Ok(format!("/jobs/{id}"))
+}
+
 impl QuantumProvider for IbmQuantumProvider {
     fn submit(&self, circuit: &QuantumCircuit, shots: usize) -> Result<JobId, ProviderError> {
         let body = self.job_body(circuit, shots)?;
@@ -283,7 +297,7 @@ impl QuantumProvider for IbmQuantumProvider {
 
     fn status(&self, job_id: &JobId) -> Result<JobStatus, ProviderError> {
         let details: JobDetails = self
-            .request(reqwest::Method::GET, &format!("/jobs/{}", job_id.0))?
+            .request(reqwest::Method::GET, &job_path(job_id)?)?
             .send()?
             .error_for_status()?
             .json()?;
@@ -296,7 +310,10 @@ impl QuantumProvider for IbmQuantumProvider {
             match self.status(job_id)? {
                 JobStatus::Completed => {
                     let raw: JobResults = self
-                        .request(reqwest::Method::GET, &format!("/jobs/{}/results", job_id.0))?
+                        .request(
+                            reqwest::Method::GET,
+                            &format!("{}/results", job_path(job_id)?),
+                        )?
                         .send()?
                         .error_for_status()?
                         .json()?;
@@ -322,6 +339,28 @@ impl QuantumProvider for IbmQuantumProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn job_ids_stay_one_path_segment() {
+        for id in ["d1a2b3c4e5f6", "9f3c-ab_12"] {
+            assert_eq!(job_path(&JobId(id.into())).unwrap(), format!("/jobs/{id}"));
+        }
+        for id in [
+            "",
+            "..",
+            "../backends",
+            "a/b",
+            "a?b=c",
+            "a#b",
+            "a%2e",
+            "a b",
+            "a\r\nX: y",
+            "é",
+        ] {
+            let e = job_path(&JobId(id.into())).unwrap_err();
+            assert!(matches!(e, ProviderError::InvalidJobId(_)), "{id:?}: {e}");
+        }
+    }
 
     fn results(json: Value) -> JobResults {
         serde_json::from_value(json).unwrap()

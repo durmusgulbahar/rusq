@@ -30,6 +30,9 @@ pub enum ProviderError {
     #[error("JSON parse error: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[error("Invalid job id {0:?}: expected letters, digits, '-' and '_'")]
+    InvalidJobId(String),
+
     #[error("Timeout waiting for job {0}")]
     Timeout(String),
 }
