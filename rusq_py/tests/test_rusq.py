@@ -196,7 +196,10 @@ def test_relay_bp_matches_relay_bp():
     noisy = {k: 0.008 for k in NOISE}
     _, theirs = both("surface_code:rotated_memory_z", 5, 5, **noisy)
     dets, _ = theirs.compile_detector_sampler(seed=4).sample(400, separate_observables=True)
-    cols, col_obs, priors = relay_matrices(theirs.detector_error_model())
+    # The same text for both. Stim prints fewer digits than its numbers have, and Rusq reads
+    # the text; Relay-BP can turn a difference in the last bit into another answer.
+    text = str(theirs.detector_error_model())
+    cols, col_obs, priors = relay_matrices(stim.DetectorErrorModel(text))
     h = np.zeros((theirs.num_detectors, len(cols)), dtype=np.uint8)
     a = np.zeros((theirs.num_observables, len(cols)), dtype=np.uint8)
     for j, rows in enumerate(cols):
@@ -206,9 +209,7 @@ def test_relay_bp_matches_relay_bp():
     ref = relay_bp.RelayDecoderF64(csr_matrix(h), error_priors=np.array(priors), **opts)
     runner = relay_bp.ObservableDecoderRunner(ref, csr_matrix(a))
     expected = runner.decode_observables_batch(dets.astype(np.uint8)).astype(np.uint8)
-    # Stim's model for both: on x86-64 its probabilities differ from Rusq's in the last
-    # bit (Rusq fuses multiply-adds, as Stim's arm64 build does), and Relay-BP amplifies it.
-    dec = rusq.RelayBpDecoder(theirs.detector_error_model(), **opts)
+    dec = rusq.RelayBpDecoder(text, **opts)
     assert np.array_equal(dec.decode_batch(dets), expected)
 
 
