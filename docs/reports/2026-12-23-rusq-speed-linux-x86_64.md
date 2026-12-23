@@ -2,7 +2,7 @@
 
 ## Summary
 
-AVX2 makes Rusq's detection-event sampling 4–6% faster on this Ryzen 5 7500F, and the results are identical. That is too little to make it the default, because such a build would not start on processors without AVX2. Rusq's sampling takes 0.08–0.14 of Stim's time, but the two do not do the same work, so this is not a fair speed ratio (see Sampling). Rusq is slower than PyMatching in plain matching at d=5 and d=7 (7–13%) and in correlated matching at d=5 (8–10%), and equal or faster in the other five settings; it is faster than ldpc everywhere and 5–13% faster than relay-bp. `benchmarks/decode/compare.py` fails before its first result, so its 12 settings were not measured.
+AVX2 makes Rusq's detection-event sampling 4–6% faster on this Ryzen 5 7500F, and the results are identical. That is too little to make it the default, because such a build would not start on processors without AVX2. Rusq's sampling takes 0.08–0.14 of Stim's time, but the two do not do the same work, so this is not a fair speed ratio (see Sampling). Against PyMatching every prediction is the same; Rusq is slower on small codes (12–30% at d=5, 4–7% at d=9), equal or up to 7% faster at d=13 and 5–16% faster at d=17 and d=21. It is faster than ldpc everywhere and 5–13% faster than relay-bp. Two benchmark scripts were wrong and are fixed on this branch (findings 1 and 2).
 
 ## Environment
 
@@ -76,22 +76,42 @@ Default build, two runs (first / second). Decoding time only.
 
 The reference uses one thread. relay-bp was also run on all 12 hardware threads: 7.94 / 7.99 s, 26.76 / 26.72 s and 195.10 / 194.71 s for its three circuits.
 
+### PyMatching, plain matching, d=5 to d=21
+
+`benchmarks/decode/compare.py` after its fix (finding 1), two runs (first / second), microseconds per shot, one thread each.
+
+| d | p | Shots | PyMatching | Rusq | Rusq / PyMatching | Different predictions | Logical errors, PyMatching / Rusq |
+|---|---|---|---|---|---|---|---|
+| 5 | 0.001 | 200,000 | 0.27 / 0.24 | 0.31 / 0.31 | 1.16 / 1.30 | 0 | 23 / 23 |
+| 5 | 0.005 | 100,000 | 1.42 / 1.43 | 1.74 / 1.69 | 1.22 / 1.18 | 0 | 1439 / 1439 |
+| 5 | 0.01 | 100,000 | 3.47 / 3.52 | 3.94 / 3.94 | 1.13 / 1.12 | 0 | 8490 / 8490 |
+| 9 | 0.001 | 100,000 | 1.87 / 1.89 | 2.00 / 2.00 | 1.07 / 1.06 | 0 | 0 / 0 |
+| 9 | 0.005 | 50,000 | 12.76 / 12.90 | 13.48 / 13.48 | 1.06 / 1.04 | 0 | 318 / 318 |
+| 9 | 0.01 | 20,000 | 35.98 / 36.19 | 37.46 / 37.58 | 1.04 / 1.04 | 0 | 2540 / 2540 |
+| 13 | 0.001 | 50,000 | 6.54 / 6.74 | 6.22 / 6.26 | 0.95 / 0.93 | 0 | 0 / 0 |
+| 13 | 0.005 | 20,000 | 45.89 / 46.52 | 45.97 / 46.19 | 1.00 / 0.99 | 0 | 68 / 68 |
+| 17 | 0.001 | 20,000 | 15.34 / 16.12 | 14.44 / 14.41 | 0.94 / 0.89 | 0 | 0 / 0 |
+| 17 | 0.005 | 5,000 | 118.60 / 119.85 | 112.23 / 112.56 | 0.95 / 0.94 | 0 | 7 / 7 |
+| 21 | 0.001 | 10,000 | 32.70 / 33.51 | 28.02 / 28.04 | 0.86 / 0.84 | 0 | 0 / 0 |
+| 21 | 0.005 | 2,000 | 259.19 / 264.29 | 227.62 / 227.94 | 0.88 / 0.86 | 0 | 1 / 1 |
+
 ## Noise
 
 - **Sampling script:** up to 20% between runs for Rusq and 16% for Stim, apart from one Stim run at d=3 (0.126 s against 0.083–0.088 s). The script alone cannot show the AVX2 gain; the paired runs can.
 - **Decoders:** at most 4% between the two runs for one thread, and up to 14% for the shortest 8-thread times, which are printed as 0.07–0.13 s.
+- **`decode`:** about 5% at most between the two runs, except PyMatching at d=5, p=0.001 (0.27 and 0.24 µs).
 - **Rounding:** `correlated` prints 0.01 s steps, which is 4–7% of the plain times. The 4% differences at d=9 and d=11 plain are one such step, so read them as a tie. The same goes for correlated d=7 and d=9.
 
 ## Findings
 
-1. **`benchmarks/decode/compare.py` is out of date.** It calls the example `decode_b8` with four arguments. The example needs a thread count, a decoder and an output file too, since `7bf350f`, and stops with "index out of bounds" (`decode_b8-arguments.log`). The script also expects the older text output, while the example prints JSON. Not specific to Linux.
-2. **`benchmarks/relay/compare.py` gives the decoders different numbers.** relay-bp gets Stim's error model, Rusq builds its own from the circuit. That is why 4 of 3,000 and 12 of 2,000 predictions differ. With the same model text for both, 0 of 3,000 and 0 of 2,000 differ, and the logical errors are equal: 7 and 15 (`relay-same-input.log`). It is the cause already fixed in the Python test.
+1. **`benchmarks/decode/compare.py` is out of date.** It calls the example `decode_b8` with four arguments. The example needs a thread count, a decoder and an output file too, since `7bf350f`, and stops with "index out of bounds" (`decode_b8-arguments.log`). The script also expects the older text output, while the example prints JSON. Not specific to Linux. **Fixed** after the measurement; the 12 settings are in the table above.
+2. **`benchmarks/relay/compare.py` gives the decoders different numbers.** relay-bp gets Stim's error model, Rusq builds its own from the circuit. That is why 4 of 3,000 and 12 of 2,000 predictions differ. With the same model text for both, 0 of 3,000 and 0 of 2,000 differ, and the logical errors are equal: 7 and 15 (`relay-same-input.log`). It is the cause already fixed in the Python test. **Fixed** in the script too: relay-bp now gets Rusq's model, and a full run gives 0 differences on all three circuits and equal logical errors, with times like before (`relay-fixed-1.log`). The table above is from before the fix.
 3. **`bposd`, color code d=3: the models differ.** ldpc has 64 columns, one per set of detectors. The circuit has 72 distinct errors: 8 sets occur both with and without a logical flip (`color-d3-columns.log`). Rusq keeps all 72 and makes fewer logical errors, 4,669 against 6,155. The other two circuits have equal columns and equal predictions.
 4. **Threads:** 8 threads make Rusq's Relay-BP 5.4–5.6 times faster on the two smaller circuits, but only 2.0 times on the gross code. relay-bp gains only 1.6 times there with 12. The cause was not studied.
 
 ## Not run / limitations
 
-- `benchmarks/decode`: failed in both runs (finding 1).
+- The fixed `relay` script was run once, the fixed `decode` script twice. Both were run after the main measurement, on the same day.
 - `benchmarks/pipeline` and `benchmarks/dem`: not run. They use `time -l`, which only macOS has.
 - **The runs were made in two sessions.** The first was stopped by hand during the first `relay` run, so the computer could be used. That partial run is not in the tables (`relay-1-interrupted.log`). The first `correlated` and `bposd` runs are from the first session, the rest of the decoders from the second.
 - Load was below 1 before every script. The programs open in Windows were not controlled.
