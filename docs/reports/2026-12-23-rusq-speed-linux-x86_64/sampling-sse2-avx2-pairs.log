@@ -1,0 +1,5 @@
+20 alternating pairs per circuit; seconds as printed by the example
+d=3 shots=20000000 | SSE2 0.2099 [0.2072-0.2189] | AVX2 0.2014 [0.1986-0.2115] | AVX2/SSE2 median 0.964, middle half 0.948-0.971 | same events True
+d=5 shots=5000000 | SSE2 0.2033 [0.2005-0.2075] | AVX2 0.1913 [0.1890-0.1960] | AVX2/SSE2 median 0.944, middle half 0.929-0.952 | same events True
+d=11 shots=500000 | SSE2 0.2315 [0.2292-0.2390] | AVX2 0.2195 [0.2177-0.2251] | AVX2/SSE2 median 0.951, middle half 0.927-0.969 | same events True
+d=21 shots=100000 | SSE2 0.2878 [0.2850-0.3078] | AVX2 0.2696 [0.2676-0.2732] | AVX2/SSE2 median 0.937, middle half 0.934-0.939 | same events True

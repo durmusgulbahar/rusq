@@ -1,0 +1,24 @@
+before:  04:54:21 up 10:55,  2 users,  load average: 0.93, 2.79, 2.66
+$ python -I benchmarks/bposd/compare.py
+warning: unused workspace dependency `rusq_providers`
+  --> Cargo.toml:32:1
+   |
+32 | rusq_providers  = { path = "rusq_providers", version = "0.1.0" }
+   | ^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `rusq_providers`
+warning: unused workspace dependency `rusq_transpile`
+  --> Cargo.toml:30:1
+   |
+30 | rusq_transpile  = { path = "rusq_transpile", version = "0.1.0" }
+   | ^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `rusq_transpile`
+| circuit | shots | columns | ldpc s | ldpc errors | Rusq 1t s | Rusq 8t s | Rusq errors | same prediction |
+|---|---|---|---|---|---|---|---|---|
+| color d=3 r=3 p=0.004 | 100000 | 64 / 72 | 0.76 | 6155 | 0.48 | 0.10 | 4669 | 0.97844 |
+| color d=5 r=5 p=0.003 | 10000 | 1104 / 1104 | 7.77 | 155 | 3.19 | 0.59 | 155 | 1.00000 |
+| BB [[72,12,6]] r=6 p=0.001 | 2000 | 15840 / 15840 | 648.34 | 10 | 36.79 | 6.61 | 10 | 1.00000 |
+exit 0
+after:  05:06:06 up 11:07,  2 users,  load average: 1.59, 1.29, 1.80

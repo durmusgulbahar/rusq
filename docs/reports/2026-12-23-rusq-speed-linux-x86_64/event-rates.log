@@ -1,0 +1,4 @@
+d=3 exact 0.2948 | Stim 0.2942 (-0.9 standard errors) | Rusq 0.2954 (+0.7) | standard error 0.0008
+d=5 exact 1.7647 | Stim 1.7613 (-1.7 standard errors) | Rusq 1.7705 (+2.8) | standard error 0.0020
+d=11 exact 22.5104 | Stim 22.4992 (-0.5 standard errors) | Rusq 22.5071 (-0.1) | standard error 0.0243
+d=21 exact 167.2971 | Stim 167.2280 (-0.5 standard errors) | Rusq 167.0130 (-1.9) | standard error 0.1507

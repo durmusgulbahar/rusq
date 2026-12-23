@@ -1,0 +1,2 @@
+surface d=7 p=0.004 3000 shots | relay-bp full vs its own text: 0 | Rusq vs relay-bp, same text: 0 | errors 7 7
+BB72 r=6 p=0.003 2000 shots | relay-bp full vs its own text: 0 | Rusq vs relay-bp, same text: 0 | errors 15 15

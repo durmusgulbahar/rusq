@@ -1,0 +1,26 @@
+before:  00:52:32 up  6:53,  2 users,  load average: 0.95, 0.40, 0.14
+$ python benchmarks/frame/compare.py
+warning: unused workspace dependency `rusq_providers`
+  --> Cargo.toml:32:1
+   |
+32 | rusq_providers  = { path = "rusq_providers", version = "0.1.0" }
+   | ^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `rusq_providers`
+warning: unused workspace dependency `rusq_transpile`
+  --> Cargo.toml:30:1
+   |
+30 | rusq_transpile  = { path = "rusq_transpile", version = "0.1.0" }
+   | ^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `rusq_transpile`
+| circuit | detectors | shots | Stim s | Rusq s | Rusq/Stim | mean events/shot Stim | Rusq |
+|---|---|---|---|---|---|---|---|
+| surface d=3 r=3 p=0.001 | 24 | 1000000 | 0.126 | 0.010 | 0.1x | 0.29 | 0.30 |
+| surface d=5 r=5 p=0.001 | 120 | 1000000 | 0.294 | 0.041 | 0.1x | 1.76 | 1.77 |
+| surface d=11 r=11 p=0.001 | 1320 | 100000 | 0.279 | 0.038 | 0.1x | 22.51 | 22.51 |
+| surface d=21 r=21 p=0.001 | 9240 | 20000 | 0.585 | 0.058 | 0.1x | 167.26 | 167.01 |
+exit 0
+after:  00:52:36 up  6:53,  2 users,  load average: 0.96, 0.41, 0.15
+binary avx2 e6ac53f92c2ab4a3 ymm=547

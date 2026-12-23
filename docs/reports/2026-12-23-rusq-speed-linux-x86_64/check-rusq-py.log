@@ -1,0 +1,43 @@
+🐍 Found CPython 3.14 at /HOME/qec/venv/bin/python
+🔗 Found pyo3 bindings
+📡 Using build options features from pyproject.toml
+Requirement already satisfied: numpy in /HOME/qec/venv/lib/python3.14/site-packages (2.5.5)
+   Compiling target-lexicon v0.13.6
+   Compiling autocfg v1.5.2
+   Compiling libc v0.2.192
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling zerocopy v0.8.66
+   Compiling pyo3-macros-backend v0.30.1
+   Compiling cfg-if v1.0.5
+   Compiling heck v0.5.0
+   Compiling rawpointer v0.2.1
+   Compiling once_cell v1.21.4
+   Compiling rusq_stab v0.1.0 (/HOME/qec/rusq/rusq_stab)
+   Compiling rustc-hash v2.1.5
+   Compiling rust_matching v0.1.0 (https://github.com/OWNER/rust_matching?rev=5b115c21f5c0ae1ec733e36866ff0506c832acb0#5b115c21)
+   Compiling num-traits v0.2.19
+   Compiling matrixmultiply v0.3.11
+   Compiling pyo3-build-config v0.30.1
+   Compiling syn v3.0.10
+   Compiling num-complex v0.4.6
+   Compiling num-integer v0.1.47
+   Compiling pyo3-ffi v0.30.1
+   Compiling pyo3 v0.30.1
+   Compiling numpy v0.30.0
+   Compiling getrandom v0.2.17
+   Compiling ndarray v0.17.2
+   Compiling rand_core v0.6.4
+   Compiling ppv-lite86 v0.2.21
+   Compiling rand_chacha v0.3.1
+   Compiling rand v0.8.8
+   Compiling rusq_decode v0.1.0 (/HOME/qec/rusq/rusq_decode)
+   Compiling pyo3-macros v0.30.1
+   Compiling rusq_py v0.1.0 (/HOME/qec/rusq/rusq_py)
+    Finished `release` profile [optimized] target(s) in 8.93s
+📦 Built wheel for CPython 3.14 to /tmp/.tmpQLaMQT/rusq-0.1.0-cp314-cp314-linux_x86_64.whl
+✏️ Setting installed package as editable
+🛠 Installed rusq-0.1.0
+............................................                             [100%]
+44 passed in 1.76s

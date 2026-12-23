@@ -1,0 +1,6 @@
+$ decode_b8 c.stim dets.b8 obs.b8 200000   (four arguments, as decode/compare.py calls it)
+
+thread 'main' (89809) panicked at rusq_decode/examples/decode_b8.rs:48:69:
+index out of bounds: the len is 5 but the index is 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+exit 101

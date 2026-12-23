@@ -1,0 +1,40 @@
+🍹 Building a mixed python/rust project
+🐍 Found CPython 3.14 at /HOME/qec/venv/bin/python
+🔗 Found pyo3 bindings with abi3-py3.10 support
+📡 Using build options features from pyproject.toml
+Ignoring sinter: markers 'extra == "sinter"' don't match your environment
+Ignoring pytest: markers 'extra == "test"' don't match your environment
+Ignoring stim: markers 'extra == "test"' don't match your environment
+Ignoring sinter: markers 'extra == "test"' don't match your environment
+Ignoring pymatching: markers 'extra == "test"' don't match your environment
+Requirement already satisfied: numpy in /HOME/qec/venv/lib/python3.14/site-packages (2.5.5)
+   Compiling target-lexicon v0.13.6
+   Compiling autocfg v1.5.2
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling pyo3-macros-backend v0.30.1
+   Compiling libc v0.2.191
+   Compiling heck v0.5.0
+   Compiling rawpointer v0.2.1
+   Compiling once_cell v1.21.4
+   Compiling rustc-hash v2.1.5
+   Compiling rust_matching v0.1.0 (/HOME/qec/rust_matching)
+   Compiling num-traits v0.2.19
+   Compiling matrixmultiply v0.3.11
+   Compiling pyo3-build-config v0.30.1
+   Compiling syn v3.0.10
+   Compiling pyo3-ffi v0.30.1
+   Compiling pyo3 v0.30.1
+   Compiling numpy v0.30.0
+   Compiling num-integer v0.1.47
+   Compiling num-complex v0.4.6
+   Compiling ndarray v0.17.2
+   Compiling pyo3-macros v0.30.1
+   Compiling rust_matching_py v0.1.0 (/HOME/qec/rust_matching/python)
+    Finished `release` profile [optimized] target(s) in 10.52s
+📦 Built wheel for abi3 Python ≥ 3.10 to /tmp/.tmpTtnNsU/rust_matching-0.1.0-cp310-abi3-linux_x86_64.whl
+✏️ Setting installed package as editable
+🛠 Installed rust_matching-0.1.0
+.......................                                                  [100%]
+23 passed in 2.75s

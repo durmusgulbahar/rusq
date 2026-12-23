@@ -1,0 +1,31 @@
+before:  00:52:46 up  6:53,  2 users,  load average: 0.97, 0.43, 0.16
+$ python -I benchmarks/decode/compare.py
+warning: unused workspace dependency `rusq_providers`
+  --> Cargo.toml:32:1
+   |
+32 | rusq_providers  = { path = "rusq_providers", version = "0.1.0" }
+   | ^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `rusq_providers`
+warning: unused workspace dependency `rusq_transpile`
+  --> Cargo.toml:30:1
+   |
+30 | rusq_transpile  = { path = "rusq_transpile", version = "0.1.0" }
+   | ^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `rusq_transpile`
+| d | p | shots | PyMatching us/shot | Rusq us/shot | Rusq / PyMatching | same prediction | errors PM | errors Rusq |
+|---|---|---|---|---|---|---|---|---|
+Traceback (most recent call last):
+  File "/HOME/qec/rusq/benchmarks/decode/compare.py", line 69, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/HOME/qec/rusq/benchmarks/decode/compare.py", line 57, in main
+    out = subprocess.run([EXAMPLE, *paths, str(shots)], capture_output=True, text=True, check=True)
+  File "/usr/lib/python3.14/subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['/HOME/qec/rusq/target/release/examples/decode_b8', '/tmp/tmprajk5_0v/c.stim', '/tmp/tmprajk5_0v/dets.b8', '/tmp/tmprajk5_0v/obs.b8', '200000']' returned non-zero exit status 101.
+exit 1
+after:  00:52:47 up  6:53,  2 users,  load average: 0.97, 0.43, 0.16

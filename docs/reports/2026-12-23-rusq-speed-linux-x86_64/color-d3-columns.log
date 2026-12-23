@@ -1,0 +1,1 @@
+ldpc columns 64 | distinct detector sets 64 | distinct (detectors, observables) 72 | sets with both observable values 8

@@ -1,0 +1,14 @@
+before:  00:52:47 up  6:53,  2 users,  load average: 0.97, 0.43, 0.16
+$ python -I benchmarks/correlated/compare.py
+| case | decoder | PyMatching s | Rusq 1 thr s | Rusq 8 thr s | PyMatching errors | Rusq errors | same predictions |
+|---|---|---|---|---|---|---|---|
+| d=5 p=0.005 100000 shots | plain | 0.15 | 0.17 | 0.03 | 1638 | 1638 | 100.0000% |
+| d=5 p=0.005 100000 shots | correlated | 0.39 | 0.42 | 0.08 | 1209 | 1209 | 100.0000% |
+| d=7 p=0.005 50000 shots | plain | 0.27 | 0.29 | 0.05 | 606 | 606 | 100.0000% |
+| d=7 p=0.005 50000 shots | correlated | 0.69 | 0.70 | 0.12 | 345 | 345 | 100.0000% |
+| d=9 p=0.005 20000 shots | plain | 0.26 | 0.27 | 0.05 | 173 | 173 | 100.0000% |
+| d=9 p=0.005 20000 shots | correlated | 0.68 | 0.66 | 0.12 | 55 | 55 | 100.0000% |
+| d=11 p=0.003 20000 shots | plain | 0.25 | 0.26 | 0.05 | 4 | 4 | 100.0000% |
+| d=11 p=0.003 20000 shots | correlated | 0.69 | 0.65 | 0.12 | 0 | 0 | 100.0000% |
+exit 0
+after:  00:52:55 up  6:53,  2 users,  load average: 0.97, 0.44, 0.16

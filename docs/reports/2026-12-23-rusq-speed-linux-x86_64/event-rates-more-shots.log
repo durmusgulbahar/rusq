@@ -1,0 +1,8 @@
+Rusq with more shots, against the exact mean (standard error scaled from event-rates.log)
+d=3 shots=20000000 exact 0.2948 | Rusq 0.2949 (+0.3 standard errors) | standard error 0.0002
+d=5 shots=20000000 exact 1.7647 | Rusq 1.7648 (+0.2 standard errors) | standard error 0.0004
+d=11 shots=1000000 exact 22.5104 | Rusq 22.5078 (-0.3 standard errors) | standard error 0.0077
+d=21 shots=200000 exact 167.2971 | Rusq 167.1682 (-2.7 standard errors) | standard error 0.0477
+d=21 shots=500000 exact 167.2971 | Rusq 167.2447 (-1.7 standard errors) | standard error 0.0301
+d=21 shots=1000000 exact 167.2971 | Rusq 167.2807 (-0.8 standard errors) | standard error 0.0213
+d=21 shots=1500000 exact 167.2971 | Rusq 167.2786 (-1.1 standard errors) | standard error 0.0174

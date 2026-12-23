@@ -1,0 +1,22 @@
+before:  01:05:36 up  7:06,  2 users,  load average: 0.94, 1.01, 0.69
+$ python -I benchmarks/relay/compare.py
+warning: unused workspace dependency `rusq_providers`
+  --> Cargo.toml:32:1
+   |
+32 | rusq_providers  = { path = "rusq_providers", version = "0.1.0" }
+   | ^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `rusq_providers`
+warning: unused workspace dependency `rusq_transpile`
+  --> Cargo.toml:30:1
+   |
+30 | rusq_transpile  = { path = "rusq_transpile", version = "0.1.0" }
+   | ^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `rusq_transpile`
+| circuit | shots | columns | relay-bp 1t s | relay-bp all-core s | Rusq 1t s | Rusq 8t s | logical errors | same prediction |
+|---|---|---|---|---|---|---|---|---|
+| surface d=7 r=7 p=0.004 | 3000 | 5471 / 5471 | 57.23 | 7.82 | 53.23 | 9.41 | 7 / 5 | 0.99867 |
+| BB [[72,12,6]] r=6 p=0.003 | 2000 | 15840 / 15840 | 147.90 | 27.09 | 140.75 | 25.13 | 15 / 13 | 0.99400 |
+stopped by hand at 01:20, during the third circuit
