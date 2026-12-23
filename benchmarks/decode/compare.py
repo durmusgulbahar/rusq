@@ -7,6 +7,7 @@ Stim's. Times are decoding only, single thread.
 Run from the repo root:  .venv/bin/python -I benchmarks/decode/compare.py
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -41,7 +42,7 @@ def main():
                                        before_measure_flip_probability=p, before_round_data_depolarization=p)
             dets, obs = c.compile_detector_sampler(seed=d * 1000 + int(p * 1e4)).sample(
                 shots, separate_observables=True)
-            paths = [os.path.join(tmp, n) for n in ("c.stim", "dets.b8", "obs.b8")]
+            paths = [os.path.join(tmp, n) for n in ("c.stim", "dets.b8", "obs.b8", "pred.b8")]
             with open(paths[0], "w") as f:
                 f.write(str(c))
             stim.write_shot_data_file(data=dets, path=paths[1], format="b8", num_detectors=c.num_detectors)
@@ -54,13 +55,12 @@ def main():
             pm = time.perf_counter() - t
             pm_errors = int(np.any(pred != obs, axis=1).sum())
 
-            out = subprocess.run([EXAMPLE, *paths, str(shots)], capture_output=True, text=True, check=True)
-            lines = out.stdout.split("\n")
-            rusq = float(lines[0].split()[1])
-            rusq_errors = int(lines[1].split()[1])
-            ours = np.array([int(x, 16) for x in lines[2:2 + shots]])
-            theirs = pred[:, 0].astype(int)
-            same = float(np.mean(ours == theirs))
+            out = subprocess.run([EXAMPLE, *paths[:3], str(shots), "1", "matching", paths[3]],
+                                 capture_output=True, text=True, check=True)
+            result = json.loads(out.stdout)
+            rusq, rusq_errors = result["seconds"], result["errors"]
+            ours = stim.read_shot_data_file(path=paths[3], format="b8", num_observables=c.num_observables)
+            same = float(np.mean(np.all(ours == pred, axis=1)))
             print(f"| {d} | {p} | {shots} | {pm / shots * 1e6:.2f} | {rusq / shots * 1e6:.2f} | "
                   f"{rusq / pm:.2f} | {same:.6f} | {pm_errors} | {rusq_errors} |", flush=True)
 

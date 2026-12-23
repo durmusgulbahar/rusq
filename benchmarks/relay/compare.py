@@ -1,7 +1,8 @@
 """Relay-BP: IBM's relay-bp 0.3.0 vs Rusq on circuit-level noise (step 7).
 
-Both get the same Stim samples and the same check matrix (Rusq's DEM conversion,
-rebuilt here in Python), and the same settings: gamma0 0.1, memory strengths from
+Both get the same Stim samples and the same check matrix, built from Rusq's error model
+(Stim's differs in the last bits, which Relay-BP can turn into another answer), and the
+same settings: gamma0 0.1, memory strengths from
 [-0.24, 0.66), pre_iter 80, 100 sets of 60 iterations, stop after 5 converged runs.
 relay-bp: `ObservableDecoderRunner.decode_observables_batch` (its Rust core), serial and
 with `parallel=True` (rayon, all cores). Rusq: `decode_b8` on 1 and 8 threads.
@@ -55,6 +56,11 @@ def bb(code, rounds, p):
     return stim.Circuit(text)
 
 
+def rusq_dem(path):
+    text = subprocess.run([os.path.join(EX, "dem"), path], capture_output=True, text=True, check=True).stdout
+    return stim.DetectorErrorModel(text)
+
+
 def surface(d, p):
     return stim.Circuit.generated("surface_code:rotated_memory_z", distance=d, rounds=d,
                                   after_clifford_depolarization=p, before_measure_flip_probability=p,
@@ -63,7 +69,7 @@ def surface(d, p):
 
 def main():
     subprocess.run(["cargo", "build", "--release", "-q", "-p", "rusq_stab", "--example", "gen_circuit",
-                    "-p", "rusq_decode", "--example", "decode_b8"], cwd=ROOT, check=True)
+                    "--example", "dem", "-p", "rusq_decode", "--example", "decode_b8"], cwd=ROOT, check=True)
     cases = [
         ("surface d=7 r=7 p=0.004", surface(7, 0.004), 3_000),
         ("BB [[72,12,6]] r=6 p=0.003", bb("bb72", 6, 0.003), 2_000),
@@ -80,7 +86,7 @@ def main():
             stim.write_shot_data_file(data=dets, path=paths["d.b8"], format="b8", num_detectors=c.num_detectors)
             stim.write_shot_data_file(data=obs, path=paths["o.b8"], format="b8", num_observables=c.num_observables)
 
-            cols, col_obs, priors = dem_matrices(c.detector_error_model(flatten_loops=True))
+            cols, col_obs, priors = dem_matrices(rusq_dem(paths["c.stim"]))
             h = np.zeros((c.num_detectors, len(cols)), dtype=np.uint8)
             a = np.zeros((c.num_observables, len(cols)), dtype=np.uint8)
             for j, rows in enumerate(cols):
