@@ -1,0 +1,9 @@
+median us per shot; change = median over rounds of (build / 5b115c2), [middle half]; three repeats per process, median taken
+repetition_code d=25 p=0.001 plain: 5b115c2 0.454, 71d1953 0.465, 22d1699 0.470 | 71d1953 change 1.016 [1.012-1.038] | 22d1699 change 1.041 [1.020-1.070] | same predictions True
+repetition_code d=101 p=0.001 plain: 5b115c2 8.190, 71d1953 8.314, 22d1699 8.459 | 71d1953 change 1.009 [1.005-1.017] | 22d1699 change 1.028 [1.022-1.034] | same predictions True
+repetition_code d=101 p=0.01 plain: 5b115c2 103.387, 71d1953 98.893, 22d1699 99.165 | 71d1953 change 0.949 [0.943-0.965] | 22d1699 change 0.954 [0.953-0.969] | same predictions True
+surface_code d=13 p=0.005 plain: 5b115c2 45.316, 71d1953 38.149, 22d1699 38.067 | 71d1953 change 0.844 [0.823-0.853] | 22d1699 change 0.840 [0.833-0.851] | same predictions True
+surface_code d=25 p=0.001 plain: 5b115c2 42.857, 71d1953 42.248, 22d1699 42.507 | 71d1953 change 0.984 [0.974-0.987] | 22d1699 change 0.992 [0.984-0.997] | same predictions True
+surface_code d=25 p=0.001 correlated: 5b115c2 124.298, 71d1953 122.086, 22d1699 121.416 | 71d1953 change 0.983 [0.976-0.993] | 22d1699 change 0.979 [0.972-0.986] | same predictions True
+surface_code d=25 p=0.005 plain: 5b115c2 408.253, 71d1953 364.571, 22d1699 364.115 | 71d1953 change 0.894 [0.889-0.896] | 22d1699 change 0.894 [0.890-0.897] | same predictions True
+surface_code d=25 p=0.005 correlated: 5b115c2 1010.554, 71d1953 929.925, 22d1699 921.676 | 71d1953 change 0.920 [0.906-0.934] | 22d1699 change 0.916 [0.904-0.923] | same predictions True

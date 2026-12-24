@@ -1,0 +1,9 @@
+22:21:28 full-before start, commit 5b115c2,  22:21:28 up 8 min,  1 user,  load average: 0.48, 0.50, 0.21
+22:31:42 full-before exit 0,  22:31:42 up 18 min,  1 user,  load average: 1.00, 1.09, 0.73
+22:32:27 full-after start, commit 22d1699,  22:32:27 up 19 min,  1 user,  load average: 0.47, 0.93, 0.69
+22:42:16 full-after exit 0,  22:42:16 up 29 min,  1 user,  load average: 1.05, 1.18, 1.00
+22:43:01 quick-after start, commit 22d1699,  22:43:01 up 29 min,  1 user,  load average: 0.49, 1.01, 0.95
+22:44:50 quick-after exit 0,  22:44:50 up 31 min,  1 user,  load average: 1.82, 1.20, 1.02
+22:46:15 quick-before start, commit 5b115c2,  22:46:15 up 33 min,  1 user,  load average: 0.49, 0.91, 0.94
+22:48:07 quick-before exit 0,  22:48:07 up 34 min,  1 user,  load average: 0.99, 0.96, 0.95
+DONE
