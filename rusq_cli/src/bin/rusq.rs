@@ -6,10 +6,12 @@ use rusq_decode::{
     BpMethod, BpOsd, BpOsdOptions, Decoder, Matching, OsdMethod, RelayBp, RelayOptions,
     StoppingCriterion, matching_from_dem, matching_from_dem_with_correlations,
 };
+use rusq_stab::dem::explain::{explain_errors, search_options};
+use rusq_stab::dem::target_name;
 use rusq_stab::formats::{Format, Layout, ShotWriter, read_shots, rows_to_shots};
 use rusq_stab::{
-    BATCH_SHOTS, Circuit, Dem, DemOptions, Noise, detector_error_model, generate,
-    sample_detectors_range, sample_measurements,
+    BATCH_SHOTS, Circuit, Dem, DemInstruction, DemOptions, Noise, detector_error_model, generate,
+    sample_detectors_range, sample_measurements, shortest_graphlike_error,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -37,6 +39,12 @@ USAGE: rusq <command> [--flag value ...]     (--flag=value works too)
                   [--allow_gauge_detectors] [--approximate_disjoint_errors [p]]
                   [--ignore_decomposition_failures]
                   [--block_decompose_from_introducing_remnant_edges]
+  explain_errors  The faults in a circuit behind each error of its detector error model
+                  (Stim's `explain_errors`). [--in FILE] [--out FILE] [--single]
+                  [--dem_filter FILE]
+  distance        The smallest set of errors, with at most two detectors each, that flips
+                  an observable unnoticed: a bound on the distance. Prints JSON.
+                  --in FILE | --dem FILE, [--decompose_errors] (also split larger errors)
   convert         Convert result data between formats (Stim's `convert`).
                   [--in FILE] [--out FILE] --in_format F --out_format F
                   and the bit layout: --num_measurements N --num_detectors N
@@ -82,6 +90,7 @@ const SWITCHES: &[&str] = &[
     "ignore_decomposition_failures",
     "block_decompose_from_introducing_remnant_edges",
     "in_includes_appended_observables",
+    "single",
     "json",
 ];
 
@@ -370,6 +379,8 @@ fn run(a: &Args) -> Result<Value, String> {
         "sample" => cmd_sample(a),
         "detect" => cmd_detect(a),
         "analyze_errors" => cmd_analyze_errors(a),
+        "explain_errors" => cmd_explain_errors(a),
+        "distance" => cmd_distance(a),
         "convert" => cmd_convert(a),
         "predict" | "count_mistakes" => cmd_predict(a),
         "estimate" => cmd_estimate(a),
@@ -574,6 +585,50 @@ fn cmd_analyze_errors(a: &Args) -> Result<Value, String> {
     let (nd, no) = dem_counts(&dem)?;
     Ok(json!({"num_detectors": nd, "num_observables": no,
               "instructions": dem.instructions.len(), "seconds": t.elapsed().as_secs_f64()}))
+}
+
+fn cmd_explain_errors(a: &Args) -> Result<Value, String> {
+    a.allow(&["in", "out", "single", "dem_filter"])?;
+    let circuit = read_circuit(a.get("in"))?;
+    let filter = a.get("dem_filter").map(read_dem).transpose()?;
+    let t = Instant::now();
+    let found = explain_errors(&circuit, filter.as_ref(), a.has("single"))?;
+    let mut out = output(a.get("out"))?;
+    for e in &found {
+        writeln!(out, "{e}").map_err(io)?;
+    }
+    out.flush().map_err(io)?;
+    let unexplained = found.iter().filter(|e| e.faults.is_empty()).count();
+    Ok(json!({"errors": found.len(), "unexplained": unexplained,
+              "seconds": t.elapsed().as_secs_f64()}))
+}
+
+fn cmd_distance(a: &Args) -> Result<Value, String> {
+    a.allow(&["in", "dem", "decompose_errors"])?;
+    let split = a.has("decompose_errors");
+    let dem = if let Some(path) = a.get("dem") {
+        read_dem(path)?
+    } else {
+        let opts = DemOptions {
+            decompose_errors: split,
+            ..search_options()
+        };
+        detector_error_model(&read_circuit(a.get("in"))?, &opts)?
+    };
+    let found = shortest_graphlike_error(&dem, !split)?;
+    let names = |i: &DemInstruction| match i {
+        DemInstruction::Error { targets, .. } => {
+            let names: Vec<String> = targets.iter().map(|&t| target_name(t)).collect();
+            names.join(" ")
+        }
+        _ => String::new(),
+    };
+    let errors: Vec<String> = found.instructions.iter().map(names).collect();
+    println!(
+        "{}",
+        json!({"graphlike_distance": errors.len(), "errors": errors})
+    );
+    Ok(Value::Null)
 }
 
 /// The bit layout of result data, from explicit counts, a model or a circuit.

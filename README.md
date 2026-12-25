@@ -60,6 +60,8 @@ rusq analyze_errors --in c.stim --decompose_errors --out c.dem
 rusq detect --in c.stim --shots 100000 --seed 1 --out d.b8 --out_format b8 --obs_out o.b8 --obs_out_format b8
 rusq count_mistakes --dem c.dem --in d.b8 --in_format b8 --obs_in o.b8 --obs_in_format b8
 rusq estimate --in c.stim --shots 1000000 --seed 1     # sample + decode, prints JSON
+rusq distance --in c.stim            # the smallest unnoticed logical error, prints JSON
+rusq explain_errors --in c.stim      # which faults in the circuit cause each error
 ```
 
 ### Python
@@ -90,7 +92,7 @@ rusq.estimate(c, 1_000_000, seed=1)   # sample + decode in Rust: {'errors': ...,
 | **Noise** | Depolarizing, bit flip, phase flip, amplitude damping (T1), phase damping (T2) |
 | **Compilation** | Peephole optimizer · `PassManager` · coupling maps (linear, ring, grid, full) · layout & SWAP routing · OpenQASM 3.0 export |
 | **Algorithms** | QFT / inverse QFT · Grover · QAOA MaxCut (parameterised) |
-| **Error correction** | Stim-compatible circuits, sampling and detector error models · code generators (repetition, surface, color, CSS, bivariate bicycle) · matching, correlated matching, BP+OSD and Relay-BP decoders · leakage · command line and Python |
+| **Error correction** | Stim-compatible circuits, sampling and detector error models · code generators (repetition, surface, color, CSS, bivariate bicycle) · matching, correlated matching, BP+OSD and Relay-BP decoders · leakage · shortest logical errors, and where in the circuit errors come from · command line and Python |
 | **Execution** | `QuantumProvider` trait · local simulator provider · IBM Quantum Platform (Sampler V2 REST API; needs ISA circuits, not yet verified live) |
 | **Visualisation** | ASCII circuit drawer |
 

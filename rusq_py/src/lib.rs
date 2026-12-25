@@ -13,8 +13,9 @@ use pyo3::types::PyDict;
 use rusq_decode::{
     BpMethod, BpOsd, BpOsdOptions, Decoder, OsdMethod, RelayBp, RelayOptions, StoppingCriterion,
 };
+use rusq_stab::dem::explain::{StackFrame, WithCoords};
 use rusq_stab::limits::check_memory;
-use rusq_stab::{DemOptions, Noise};
+use rusq_stab::{DemOptions, Noise, SearchLimits};
 
 fn err(e: impl ToString) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -164,6 +165,82 @@ impl Circuit {
             .detach(|| rusq_stab::detector_error_model(c, &opts))
             .map_err(err)?;
         Ok(DetectorErrorModel { inner: dem })
+    }
+
+    /// The faults in the circuit behind each error of its detector error model, or behind
+    /// the errors of `dem_filter`.
+    #[pyo3(signature = (*, dem_filter = None, reduce_to_one_representative_error = false))]
+    fn explain_detector_error_model_errors(
+        &self,
+        py: Python<'_>,
+        dem_filter: Option<&Bound<'_, PyAny>>,
+        reduce_to_one_representative_error: bool,
+    ) -> PyResult<Vec<ExplainedError>> {
+        let filter = dem_filter.map(to_dem).transpose()?;
+        let one = reduce_to_one_representative_error;
+        explained(py, || {
+            rusq_stab::explain_errors(&self.inner, filter.as_ref(), one)
+        })
+    }
+
+    /// The smallest set of errors with at most two detectors each that flips an observable
+    /// and fires no detector. Its length bounds the distance of the circuit from above.
+    #[pyo3(signature = (*, ignore_ungraphlike_errors = true, canonicalize_circuit_errors = false))]
+    fn shortest_graphlike_error(
+        &self,
+        py: Python<'_>,
+        ignore_ungraphlike_errors: bool,
+        canonicalize_circuit_errors: bool,
+    ) -> PyResult<Vec<ExplainedError>> {
+        explained(py, || {
+            rusq_stab::explain_shortest_graphlike_error(
+                &self.inner,
+                ignore_ungraphlike_errors,
+                canonicalize_circuit_errors,
+            )
+        })
+    }
+
+    /// A small set of errors that flips an observable and fires no detector, also using
+    /// errors with more than two detectors. A heuristic: smaller sets may exist.
+    #[pyo3(signature = (*, dont_explore_detection_event_sets_with_size_above,
+        dont_explore_edges_with_degree_above, dont_explore_edges_increasing_symptom_degree,
+        canonicalize_circuit_errors = false))]
+    fn search_for_undetectable_logical_errors(
+        &self,
+        py: Python<'_>,
+        dont_explore_detection_event_sets_with_size_above: usize,
+        dont_explore_edges_with_degree_above: usize,
+        dont_explore_edges_increasing_symptom_degree: bool,
+        canonicalize_circuit_errors: bool,
+    ) -> PyResult<Vec<ExplainedError>> {
+        let limits = SearchLimits {
+            max_detection_events: dont_explore_detection_event_sets_with_size_above,
+            max_error_degree: dont_explore_edges_with_degree_above,
+            only_shrinking: dont_explore_edges_increasing_symptom_degree,
+        };
+        explained(py, || {
+            rusq_stab::explain_undetectable_logical_error(
+                &self.inner,
+                &limits,
+                canonicalize_circuit_errors,
+            )
+        })
+    }
+
+    /// The distance of the circuit as a maxSAT problem in WDIMACS format.
+    fn shortest_error_sat_problem(&self) -> PyResult<String> {
+        let opts = rusq_stab::dem::explain::search_options();
+        let dem = rusq_stab::detector_error_model(&self.inner, &opts).map_err(err)?;
+        rusq_stab::search::shortest_error_sat_problem(&dem).map_err(err)
+    }
+
+    /// The likeliest undetectable logical error as a maxSAT problem in WDIMACS format.
+    #[pyo3(signature = (*, quantization = 100))]
+    fn likeliest_error_sat_problem(&self, quantization: u32) -> PyResult<String> {
+        let opts = rusq_stab::dem::explain::search_options();
+        let dem = rusq_stab::detector_error_model(&self.inner, &opts).map_err(err)?;
+        rusq_stab::search::likeliest_error_sat_problem(&dem, quantization).map_err(err)
     }
 
     /// A sampler of detection events and observable flips.
@@ -337,6 +414,128 @@ impl DetectorErrorModel {
     fn __eq__(&self, other: &DetectorErrorModel) -> bool {
         self.inner == other.inner
     }
+
+    /// The smallest set of errors with at most two detectors each that flips an observable
+    /// and fires no detector, as a model of `error(1)` lines.
+    #[pyo3(signature = (ignore_ungraphlike_errors = true))]
+    fn shortest_graphlike_error(
+        &self,
+        py: Python<'_>,
+        ignore_ungraphlike_errors: bool,
+    ) -> PyResult<DetectorErrorModel> {
+        let dem = &self.inner;
+        let found =
+            py.detach(|| rusq_stab::shortest_graphlike_error(dem, ignore_ungraphlike_errors));
+        Ok(DetectorErrorModel {
+            inner: found.map_err(err)?,
+        })
+    }
+}
+
+// ------------------------------------------------------------------ explanations
+
+/// Targets as text, with their coordinates.
+type Terms = Vec<(String, Vec<f64>)>;
+
+fn terms<T: Copy>(targets: &[WithCoords<T>], name: impl Fn(T) -> String) -> Terms {
+    let one = |t: &WithCoords<T>| (name(t.target), t.coords.clone());
+    targets.iter().map(one).collect()
+}
+
+/// One error of a detector error model, and the faults in the circuit that cause it.
+#[pyclass(module = "rusq", frozen)]
+struct ExplainedError {
+    inner: rusq_stab::ExplainedError,
+}
+
+#[pymethods]
+impl ExplainedError {
+    /// The detectors and observables it flips, `("D3", coordinates)`.
+    #[getter]
+    fn dem_error_terms(&self) -> Terms {
+        terms(&self.inner.symptoms, rusq_stab::dem::target_name)
+    }
+    /// The faults that cause it on their own; empty if none does.
+    #[getter]
+    fn circuit_error_locations(&self) -> Vec<CircuitErrorLocation> {
+        let one = |f: &rusq_stab::Fault| CircuitErrorLocation { inner: f.clone() };
+        self.inner.faults.iter().map(one).collect()
+    }
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+    fn __repr__(&self) -> String {
+        self.inner.to_string()
+    }
+}
+
+/// One thing that can go wrong at one place in a circuit.
+#[pyclass(module = "rusq", frozen)]
+struct CircuitErrorLocation {
+    inner: rusq_stab::Fault,
+}
+
+#[pymethods]
+impl CircuitErrorLocation {
+    /// The Paulis the noise applies, `("X4", coordinates)`.
+    #[getter]
+    fn flipped_pauli_product(&self) -> Terms {
+        terms(&self.inner.flipped_paulis, |t| t.to_string())
+    }
+    /// `(index in the measurement record, what is measured)`, or None.
+    #[getter]
+    fn flipped_measurement(&self) -> Option<(u64, Terms)> {
+        let m = self.inner.flipped_measurement.as_ref()?;
+        Some((m.record_index, terms(&m.observable, |t| t.to_string())))
+    }
+    #[getter]
+    fn tick_offset(&self) -> u64 {
+        self.inner.ticks_before
+    }
+    #[getter]
+    fn noise_tag(&self) -> &str {
+        &self.inner.tag
+    }
+    /// The instruction, outermost block first: `(instruction_offset, iteration_index,
+    /// instruction_repetitions_arg)`.
+    #[getter]
+    fn stack_frames(&self) -> Vec<(usize, u64, u64)> {
+        let one = |s: &StackFrame| (s.instruction, s.iteration, s.repetitions);
+        self.inner.stack.iter().map(one).collect()
+    }
+    #[getter]
+    fn gate(&self) -> &str {
+        self.inner.gate.name()
+    }
+    #[getter]
+    fn args(&self) -> Vec<f64> {
+        self.inner.args.clone()
+    }
+    #[getter]
+    fn target_range(&self) -> (usize, usize) {
+        (self.inner.target_range.start, self.inner.target_range.end)
+    }
+    #[getter]
+    fn targets_in_range(&self) -> Terms {
+        terms(&self.inner.targets, |t| t.to_string())
+    }
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+    fn __repr__(&self) -> String {
+        self.inner.to_string()
+    }
+}
+
+fn explained(
+    py: Python<'_>,
+    f: impl FnOnce() -> Result<Vec<rusq_stab::ExplainedError>, String> + Send,
+) -> PyResult<Vec<ExplainedError>> {
+    let found = py.detach(f).map_err(err)?;
+    Ok(found
+        .into_iter()
+        .map(|inner| ExplainedError { inner })
+        .collect())
 }
 
 // ------------------------------------------------------------------ decoders
@@ -697,6 +896,8 @@ fn rusq(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<DetectorSampler>()?;
     m.add_class::<MeasurementSampler>()?;
     m.add_class::<DetectorErrorModel>()?;
+    m.add_class::<ExplainedError>()?;
+    m.add_class::<CircuitErrorLocation>()?;
     m.add_class::<Matching>()?;
     m.add_class::<BpOsdDecoder>()?;
     m.add_class::<RelayBpDecoder>()?;

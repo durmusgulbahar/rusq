@@ -21,6 +21,8 @@
 // Tables indexed by bitmasks of basis errors mirror Stim's code; index loops read clearer.
 #![allow(clippy::needless_range_loop)]
 
+pub mod explain;
+
 use crate::circuit::{Circuit, Instruction, Item, TARGET_PAULI_X_BIT, TARGET_PAULI_Z_BIT, Target};
 use crate::gates::{Gate, IS_UNITARY, frame_matrix};
 use crate::limits::{MAX_ANALYSIS_WORK, MAX_BLOCK_DEPTH, check_memory, check_work, max_memory};
@@ -311,14 +313,19 @@ impl Dem {
 
 // ------------------------------------------------------------------ text
 
-fn write_target(f: &mut fmt::Formatter<'_>, t: u64) -> fmt::Result {
+/// `D5`, `L0` or `^`.
+pub fn target_name(t: u64) -> String {
     if t == SEPARATOR {
-        write!(f, " ^")
+        "^".into()
     } else if is_observable(t) {
-        write!(f, " L{}", t & !OBSERVABLE_BIT)
+        format!("L{}", t & !OBSERVABLE_BIT)
     } else {
-        write!(f, " D{t}")
+        format!("D{t}")
     }
+}
+
+fn write_target(f: &mut fmt::Formatter<'_>, t: u64) -> fmt::Result {
+    write!(f, " {}", target_name(t))
 }
 
 fn write_head(f: &mut fmt::Formatter<'_>, name: &str, tag: &str, args: &[f64]) -> fmt::Result {
@@ -600,16 +607,7 @@ fn xor_item(dst: &mut Vec<u64>, item: u64) {
 }
 
 fn describe(targets: &[u64]) -> String {
-    let names: Vec<String> = targets
-        .iter()
-        .map(|&t| {
-            if is_observable(t) {
-                format!("L{}", t & !OBSERVABLE_BIT)
-            } else {
-                format!("D{t}")
-            }
-        })
-        .collect();
+    let names: Vec<String> = targets.iter().map(|&t| target_name(t)).collect();
     names.join(", ")
 }
 
@@ -645,6 +643,33 @@ struct Analyzer {
 }
 
 impl Analyzer {
+    /// At the end of `circuit`, which must pass [`Circuit::check`].
+    fn new(circuit: &Circuit, opts: &DemOptions) -> Result<Analyzer, String> {
+        let s = circuit.stats();
+        let n = s.num_qubits as usize;
+        // Two lists of sensitivities per qubit; without folding, a line per detector too.
+        let mut bytes = 2 * n as u128 * std::mem::size_of::<Vec<u64>>() as u128;
+        if !opts.fold_loops {
+            check_work(circuit.work(), MAX_ANALYSIS_WORK)?;
+            bytes += s.num_detectors as u128 * ITEM_BYTES as u128;
+        }
+        check_memory(bytes, "the error model")?;
+        Ok(Analyzer {
+            opts: *opts,
+            xs: vec![Vec::new(); n],
+            zs: vec![Vec::new(); n],
+            rec: HashMap::new(),
+            measurements: s.num_measurements,
+            detectors: s.num_detectors,
+            errors: BTreeMap::new(),
+            reversed: Vec::new(),
+            accumulate: true,
+            line: 0,
+            work_left: Rc::new(Cell::new(MAX_ANALYSIS_WORK)),
+            extra_lookups: EXTRA_LOOKUPS,
+        })
+    }
+
     // ---------------------------------------------------- error bookkeeping
 
     fn add_error(&mut self, p: f64, targets: &[u64], tag: &str) -> Vec<u64> {
@@ -1926,33 +1951,11 @@ pub fn detector_error_model(circuit: &Circuit, opts: &DemOptions) -> Result<Dem,
     if let Some(issue) = circuit.check().into_iter().next() {
         return Err(format!("line {}: {}", issue.line, issue.message));
     }
-    let s = circuit.stats();
-    let n = s.num_qubits as usize;
-    // Two lists of sensitivities per qubit; without folding, a line per detector too.
-    let mut bytes = 2 * n as u128 * std::mem::size_of::<Vec<u64>>() as u128;
-    if !opts.fold_loops {
-        check_work(circuit.work(), MAX_ANALYSIS_WORK)?;
-        bytes += s.num_detectors as u128 * ITEM_BYTES as u128;
-    }
-    check_memory(bytes, "the error model")?;
-    let mut a = Analyzer {
-        opts: *opts,
-        xs: vec![Vec::new(); n],
-        zs: vec![Vec::new(); n],
-        rec: HashMap::new(),
-        measurements: s.num_measurements,
-        detectors: s.num_detectors,
-        errors: BTreeMap::new(),
-        reversed: Vec::new(),
-        accumulate: true,
-        line: 0,
-        work_left: Rc::new(Cell::new(MAX_ANALYSIS_WORK)),
-        extra_lookups: EXTRA_LOOKUPS,
-    };
+    let mut a = Analyzer::new(circuit, opts)?;
     a.undo_circuit(circuit)?;
     // Implicit Z-basis initialization at the start.
     a.line = 0;
-    for q in 0..n {
+    for q in 0..a.xs.len() {
         a.check_gauge(
             a.xs[q].clone(),
             "initialization into |0> at the start of the circuit",

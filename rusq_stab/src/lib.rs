@@ -7,6 +7,7 @@
 //! - `tableau`: stabilizer tableau simulator, reference samples, measurement sampling.
 //! - `codes`: example QEC circuits, the same as `stim.Circuit.generated`.
 //! - `limits`: the largest circuits and models accepted.
+//! - `search`: undetectable logical errors, the distance of a circuit.
 //! - `css`: CSS codes from parity checks, qLDPC families (bivariate bicycle, hypergraph
 //!   product) and memory-experiment circuits for any CSS code.
 //!
@@ -29,17 +30,23 @@ pub mod frame;
 pub mod gates;
 pub mod limits;
 pub mod rng;
+pub mod search;
 pub mod tableau;
 pub mod text;
 
 pub use circuit::{Circuit, Instruction, Issue, Item, Stats, Target};
 pub use codes::{Noise, generate};
 pub use css::CssCode;
+pub use dem::explain::{
+    ExplainedError, Fault, explain_errors, explain_shortest_graphlike_error,
+    explain_undetectable_logical_error,
+};
 pub use dem::{Dem, DemCounts, DemInstruction, DemOptions, detector_error_model};
 pub use frame::{
     BATCH_SHOTS, DetectorSamples, FrameSim, Leakage, leakage, sample_detectors,
     sample_detectors_parallel, sample_detectors_range,
 };
 pub use gates::Gate;
+pub use search::{SearchLimits, shortest_graphlike_error, undetectable_logical_error};
 pub use tableau::{MeasurementSamples, TableauSim, reference_sample, sample_measurements};
 pub use text::ParseError;

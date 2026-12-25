@@ -696,3 +696,62 @@ fn the_memory_limit_is_configurable() {
     let (success, err) = run("1");
     assert!(!success && err.contains("RUSQ_MAX_MEMORY_GIB"), "{err}");
 }
+
+#[test]
+fn explain_errors_and_distance_match_the_library() {
+    let circuit = ok(
+        &[
+            "gen",
+            "--code",
+            "surface_code",
+            "--task",
+            "rotated_memory_x",
+            "--distance",
+            "5",
+            "--rounds",
+            "3",
+            "--after_clifford_depolarization",
+            "0.01",
+        ],
+        b"",
+    );
+    let c = Circuit::from_stim_str(std::str::from_utf8(&circuit).unwrap()).unwrap();
+    let text = |list: Vec<rusq_stab::ExplainedError>| -> String {
+        list.iter().map(|e| format!("{e}\n")).collect()
+    };
+    let all = text(rusq_stab::explain_errors(&c, None, false).unwrap());
+    let single = text(rusq_stab::explain_errors(&c, None, true).unwrap());
+    assert!(all.len() > single.len());
+    let run = |args: &[&str]| String::from_utf8(ok(args, &circuit)).unwrap();
+    assert_eq!(run(&["explain_errors"]), all);
+    assert_eq!(run(&["explain_errors", "--single"]), single);
+
+    // The distance, from the circuit and from its model, and where its errors come from.
+    let report: Value = serde_json::from_str(&run(&["distance"])).unwrap();
+    assert_eq!(report["graphlike_distance"], 5);
+    let errors: Vec<&str> = report["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e.as_str().unwrap())
+        .collect();
+    assert_eq!(errors.len(), 5);
+    let split: Value = serde_json::from_str(&run(&["distance", "--decompose_errors"])).unwrap();
+    assert_eq!(split["graphlike_distance"], 5);
+    let dem = tmp("distance.dem");
+    ok(&["analyze_errors", "--out", &dem], &circuit);
+    assert_eq!(
+        serde_json::from_str::<Value>(&run(&["distance", "--dem", &dem])).unwrap(),
+        report
+    );
+    let filter = tmp("filter.dem");
+    let lines: String = errors.iter().map(|e| format!("error(1) {e}\n")).collect();
+    std::fs::write(&filter, lines).unwrap();
+    let explained = run(&["explain_errors", "--dem_filter", &filter]);
+    let expected = rusq_stab::explain_shortest_graphlike_error(&c, true, false).unwrap();
+    assert_eq!(explained, text(expected));
+
+    // No observable, no distance.
+    let (success, _, err) = rusq(&["distance"], b"M(0.1) 0\nDETECTOR rec[-1]");
+    assert!(!success && err.contains("no "), "{err}");
+}

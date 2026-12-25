@@ -56,6 +56,12 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   (`decode`, `decode_batch`), `estimate`; NumPy arrays, Stim's and PyMatching's names,
   work released from the GIL and spread over all cores.
 
+- Analysis of circuits and models, with Stim's names and results:
+  `shortest_graphlike_error`, `undetectable_logical_error` (Stim's
+  `search_for_undetectable_logical_errors`), the distance as a maxSAT problem, and
+  `explain_errors`: where in a circuit each error comes from. In Rust, Python and as
+  `rusq explain_errors` and `rusq distance`.
+
 ### Changed
 - `rust_matching` updated to `3c08040`: matching is 12-17% faster at high noise
   (p = 0.005), the predictions are the same; models with weights that round below zero

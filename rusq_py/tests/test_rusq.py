@@ -276,3 +276,79 @@ def test_huge_requests_raise_value_error():
     for decoder in [rusq.Matching, rusq.BpOsdDecoder, rusq.RelayBpDecoder]:
         with pytest.raises(ValueError, match="memory|largest supported"):
             decoder("error(0.1) D4000000000")
+
+
+# ------------------------------------------------------------------ logical errors, explained
+
+SEARCH = dict(dont_explore_detection_event_sets_with_size_above=4,
+              dont_explore_edges_with_degree_above=4,
+              dont_explore_edges_increasing_symptom_degree=True)
+
+
+@pytest.mark.parametrize("task,d,r", TASKS)
+def test_logical_errors_and_explanations_match_stim(task, d, r):
+    ours, theirs = both(task, d, r, **NOISE)
+    text = lambda errors: [str(e) for e in errors]
+    for one in (False, True):
+        kw = dict(reduce_to_one_representative_error=one)
+        assert text(ours.explain_detector_error_model_errors(**kw)) == text(
+            theirs.explain_detector_error_model_errors(**kw))
+        kw = dict(canonicalize_circuit_errors=one)
+        found = ours.shortest_graphlike_error(**kw)
+        assert text(found) == text(theirs.shortest_graphlike_error(**kw))
+        assert text(ours.search_for_undetectable_logical_errors(**SEARCH, **kw)) == text(
+            theirs.search_for_undetectable_logical_errors(**SEARCH, **kw))
+    assert len(found) == {"color_code:memory_xyz": 3}.get(task, d)
+    assert ours.shortest_error_sat_problem() == theirs.shortest_error_sat_problem()
+    assert (ours.likeliest_error_sat_problem(quantization=50)
+            == theirs.likeliest_error_sat_problem(quantization=50))
+    dem, expected = ours.detector_error_model(), theirs.detector_error_model()
+    assert str(dem.shortest_graphlike_error()) == str(expected.shortest_graphlike_error())
+    # Only the errors asked for.
+    kw = dict(dem_filter=dem.shortest_graphlike_error())
+    assert text(ours.explain_detector_error_model_errors(**kw)) == text(
+        ours.shortest_graphlike_error())
+
+
+def test_fields_of_an_explained_error_match_stim():
+    text = """QUBIT_COORDS(2, 3) 1
+        REPEAT 3 {
+            TICK
+            DEPOLARIZE2[pair](0.1) 0 1
+            MPP(0.2) Z0*Z1
+            DETECTOR(1, 5) rec[-1]
+        }
+        OBSERVABLE_INCLUDE(2) rec[-1]"""
+    ours = rusq.Circuit(text).explain_detector_error_model_errors()
+    theirs = stim.Circuit(text).explain_detector_error_model_errors()
+    assert len(ours) == len(theirs) > 0
+    for a, b in zip(ours, theirs):
+        assert a.dem_error_terms == [(str(t.dem_target), list(t.coords)) for t in b.dem_error_terms]
+        assert len(a.circuit_error_locations) == len(b.circuit_error_locations) > 0
+        for f, g in zip(a.circuit_error_locations, b.circuit_error_locations):
+            assert str(f) == str(g)
+            assert (f.tick_offset, f.noise_tag) == (g.tick_offset, g.noise_tag)
+            assert f.stack_frames == [(s.instruction_offset, s.iteration_index, s.instruction_repetitions_arg)
+                                      for s in g.stack_frames]
+            t = g.instruction_targets
+            assert (f.gate, f.args) == (t.gate, list(t.args))
+            assert f.target_range == (t.target_range_start, t.target_range_end)
+            assert [c for _, c in f.flipped_pauli_product] == [list(p.coords) for p in g.flipped_pauli_product]
+            if g.flipped_measurement is None:
+                assert f.flipped_measurement is None
+            else:
+                index, observable = f.flipped_measurement
+                assert index == g.flipped_measurement.record_index
+                assert [c for _, c in observable] == [list(p.coords) for p in g.flipped_measurement.observable]
+
+
+def test_searches_without_a_result_raise():
+    circuit = rusq.Circuit("M(0.1) 0\nDETECTOR rec[-1]")
+    with pytest.raises(ValueError):
+        circuit.shortest_graphlike_error()
+    with pytest.raises(ValueError):
+        circuit.search_for_undetectable_logical_errors(**SEARCH)
+    with pytest.raises(ValueError):
+        circuit.detector_error_model().shortest_graphlike_error()
+    with pytest.raises(ValueError, match="quantization"):
+        circuit.likeliest_error_sat_problem(quantization=0)
