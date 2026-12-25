@@ -50,20 +50,7 @@ impl CircuitOptimizer {
     }
 
     fn are_inverse(g1: &Gate, g2: &Gate) -> bool {
-        match (g1, g2) {
-            (Gate::H(q1), Gate::H(q2)) => q1 == q2,
-            (Gate::X(q1), Gate::X(q2)) => q1 == q2,
-            (Gate::Y(q1), Gate::Y(q2)) => q1 == q2,
-            (Gate::Z(q1), Gate::Z(q2)) => q1 == q2,
-            (Gate::CX(c1, t1), Gate::CX(c2, t2)) => c1 == c2 && t1 == t2,
-            (Gate::CZ(c1, t1), Gate::CZ(c2, t2)) => c1 == c2 && t1 == t2,
-            (Gate::S(q1), Gate::Sdg(q2)) => q1 == q2,
-            (Gate::Sdg(q1), Gate::S(q2)) => q1 == q2,
-            (Gate::T(q1), Gate::Tdg(q2)) => q1 == q2,
-            (Gate::Tdg(q1), Gate::T(q2)) => q1 == q2,
-            (Gate::SWAP(a1, b1), Gate::SWAP(a2, b2)) => a1 == a2 && b1 == b2,
-            _ => false,
-        }
+        !matches!(g1, Gate::Barrier(_)) && g1.inverse().as_ref() == Some(g2)
     }
 }
 

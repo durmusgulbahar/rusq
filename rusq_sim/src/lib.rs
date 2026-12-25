@@ -1,13 +1,13 @@
 pub mod dm;
+mod kernel;
 pub use dm::{DensityMatrix, DensityMatrixSimulator};
 
 use ndarray::Array1;
 use num_complex::Complex64;
 use rand::Rng;
 use rayon::prelude::*;
-use rusq_core::{Gate, QuantumCircuit};
+use rusq_core::{Gate, QuantumCircuit, VirtualQubit};
 use std::collections::HashMap;
-use std::f64::consts::FRAC_1_SQRT_2;
 
 // ─── SimulationResult ─────────────────────────────────────────────────────
 
@@ -54,6 +54,13 @@ pub(crate) fn assert_valid(circuit: &QuantumCircuit) {
     if let Err(e) = circuit.validate() {
         panic!("invalid circuit: {e}");
     }
+}
+
+/// Applies a unitary gate of a valid circuit.
+fn apply_unitary(state: &mut Array1<Complex64>, gate: &Gate) {
+    let u = gate.unitary().unwrap_or_else(|e| panic!("{e}"));
+    let amps = state.as_slice_mut().expect("contiguous");
+    kernel::apply(amps, kernel::mask(&u.controls), &u.targets, &u.matrix);
 }
 
 // ─── Simulator ────────────────────────────────────────────────────────────
@@ -222,47 +229,6 @@ impl StatevectorSimulator {
     ) {
         for gate in instructions {
             match gate {
-                // --- Single-Qubit Gates ---
-                Gate::X(t) => self.apply_x(state, t.0),
-                Gate::Y(t) => self.apply_y(state, t.0),
-                Gate::Z(t) => self.apply_phase(state, t.0, Complex64::new(-1.0, 0.0)),
-                Gate::H(t) => self.apply_h(state, t.0),
-
-                // --- Phase Gates ---
-                Gate::S(t) => self.apply_phase(state, t.0, Complex64::new(0.0, 1.0)),
-                Gate::Sdg(t) => self.apply_phase(state, t.0, Complex64::new(0.0, -1.0)),
-                Gate::T(t) => {
-                    self.apply_phase(state, t.0, Complex64::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2))
-                }
-                Gate::Tdg(t) => {
-                    self.apply_phase(state, t.0, Complex64::new(FRAC_1_SQRT_2, -FRAC_1_SQRT_2))
-                }
-
-                // --- Rotation Gates ---
-                Gate::RX(t, theta) => self.apply_rx(state, t.0, theta.to_f64()),
-                Gate::RY(t, theta) => self.apply_ry(state, t.0, theta.to_f64()),
-                Gate::RZ(t, theta) => {
-                    let half = theta.to_f64() / 2.0;
-                    self.apply_phase(state, t.0, Complex64::from_polar(1.0, 2.0 * half));
-                    let global = Complex64::from_polar(1.0, -half);
-                    state.mapv_inplace(|a| a * global);
-                }
-
-                // --- Multi-Qubit Gates ---
-                Gate::CX(c, t) => self.apply_cx(state, c.0, t.0),
-                Gate::CZ(c, t) => self.apply_cz(state, c.0, t.0),
-                Gate::CP(c, t, expr) => {
-                    let phase = Complex64::from_polar(1.0, expr.to_f64());
-                    let size = state.len();
-                    for i in 0..size {
-                        if (i >> c.0) & 1 == 1 && (i >> t.0) & 1 == 1 {
-                            state[i] *= phase;
-                        }
-                    }
-                }
-                Gate::SWAP(a, b) => self.apply_swap(state, a.0, b.0),
-                Gate::CCX(c1, c2, t) => self.apply_ccx(state, c1.0, c2.0, t.0),
-
                 // --- Measurement ---
                 Gate::Measure(q, c) => {
                     self.measure_and_collapse(state, q.0, c.0, classical_store, rng);
@@ -290,25 +256,25 @@ impl StatevectorSimulator {
                 Gate::DepolarizingNoise(t, p) => {
                     let roll: f64 = rng.r#gen();
                     if roll < p / 3.0 {
-                        self.apply_x(state, t.0);
+                        apply_unitary(state, &Gate::X(*t));
                     } else if roll < 2.0 * p / 3.0 {
-                        self.apply_y(state, t.0);
+                        apply_unitary(state, &Gate::Y(*t));
                     } else if roll < *p {
-                        self.apply_phase(state, t.0, Complex64::new(-1.0, 0.0));
+                        apply_unitary(state, &Gate::Z(*t));
                     }
                 }
 
                 Gate::BitFlip(t, p) => {
                     let roll: f64 = rng.r#gen();
                     if roll < *p {
-                        self.apply_x(state, t.0);
+                        apply_unitary(state, &Gate::X(*t));
                     }
                 }
 
                 Gate::PhaseFlip(t, p) => {
                     let roll: f64 = rng.r#gen();
                     if roll < *p {
-                        self.apply_phase(state, t.0, Complex64::new(-1.0, 0.0));
+                        apply_unitary(state, &Gate::Z(*t));
                     }
                 }
 
@@ -324,126 +290,8 @@ impl StatevectorSimulator {
                 Gate::PhaseDamping(t, p) => {
                     self.apply_phase_damping(state, t.0, *p, rng);
                 }
-            }
-        }
-    }
 
-    // ── Gate Kernels ──────────────────────────────────────────────────────
-
-    fn apply_x(&self, state: &mut Array1<Complex64>, target: usize) {
-        let size = state.len();
-        for i in 0..size {
-            if (i >> target) & 1 == 0 {
-                let j = i | (1 << target);
-                state.swap(i, j);
-            }
-        }
-    }
-
-    fn apply_y(&self, state: &mut Array1<Complex64>, target: usize) {
-        let size = state.len();
-        let i_unit = Complex64::new(0.0, 1.0);
-        for i in 0..size {
-            if (i >> target) & 1 == 0 {
-                let j = i | (1 << target);
-                let v0 = state[i];
-                let v1 = state[j];
-                state[i] = -i_unit * v1;
-                state[j] = i_unit * v0;
-            }
-        }
-    }
-
-    /// Applies a diagonal phase to all |…1…⟩ basis states (qubit `target` = 1).
-    fn apply_phase(&self, state: &mut Array1<Complex64>, target: usize, phase: Complex64) {
-        let size = state.len();
-        for i in 0..size {
-            if (i >> target) & 1 == 1 {
-                state[i] *= phase;
-            }
-        }
-    }
-
-    fn apply_h(&self, state: &mut Array1<Complex64>, target: usize) {
-        let size = state.len();
-        let s = Complex64::new(FRAC_1_SQRT_2, 0.0);
-        for i in 0..size {
-            if (i >> target) & 1 == 0 {
-                let j = i | (1 << target);
-                let v0 = state[i];
-                let v1 = state[j];
-                state[i] = (v0 + v1) * s;
-                state[j] = (v0 - v1) * s;
-            }
-        }
-    }
-
-    fn apply_rx(&self, state: &mut Array1<Complex64>, target: usize, theta: f64) {
-        let size = state.len();
-        let c = Complex64::new((theta / 2.0).cos(), 0.0);
-        let s = Complex64::new(0.0, -(theta / 2.0).sin());
-        for i in 0..size {
-            if (i >> target) & 1 == 0 {
-                let j = i | (1 << target);
-                let v0 = state[i];
-                let v1 = state[j];
-                state[i] = c * v0 + s * v1;
-                state[j] = s * v0 + c * v1;
-            }
-        }
-    }
-
-    fn apply_ry(&self, state: &mut Array1<Complex64>, target: usize, theta: f64) {
-        let size = state.len();
-        let c = Complex64::new((theta / 2.0).cos(), 0.0);
-        let s = Complex64::new((theta / 2.0).sin(), 0.0);
-        for i in 0..size {
-            if (i >> target) & 1 == 0 {
-                let j = i | (1 << target);
-                let v0 = state[i];
-                let v1 = state[j];
-                state[i] = c * v0 - s * v1;
-                state[j] = s * v0 + c * v1;
-            }
-        }
-    }
-
-    fn apply_cx(&self, state: &mut Array1<Complex64>, control: usize, target: usize) {
-        let size = state.len();
-        for i in 0..size {
-            if (i >> control) & 1 == 1 && (i >> target) & 1 == 0 {
-                let j = i | (1 << target);
-                state.swap(i, j);
-            }
-        }
-    }
-
-    fn apply_cz(&self, state: &mut Array1<Complex64>, control: usize, target: usize) {
-        let size = state.len();
-        for i in 0..size {
-            if (i >> control) & 1 == 1 && (i >> target) & 1 == 1 {
-                state[i] = -state[i];
-            }
-        }
-    }
-
-    fn apply_ccx(&self, state: &mut Array1<Complex64>, c1: usize, c2: usize, target: usize) {
-        let size = state.len();
-        for i in 0..size {
-            if (i >> c1) & 1 == 1 && (i >> c2) & 1 == 1 && (i >> target) & 1 == 0 {
-                let j = i | (1 << target);
-                state.swap(i, j);
-            }
-        }
-    }
-
-    fn apply_swap(&self, state: &mut Array1<Complex64>, q1: usize, q2: usize) {
-        let size = state.len();
-        for i in 0..size {
-            // Only process pairs once: when bit q1=0, bit q2=1
-            if (i >> q1) & 1 == 0 && (i >> q2) & 1 == 1 {
-                let j = (i | (1 << q1)) & !(1 << q2);
-                state.swap(i, j);
+                unitary => apply_unitary(state, unitary),
             }
         }
     }
@@ -451,7 +299,7 @@ impl StatevectorSimulator {
     /// Reset to |0⟩: measure the qubit, then flip it if the outcome was 1.
     fn apply_reset(&self, state: &mut Array1<Complex64>, target: usize, rng: &mut impl Rng) {
         if self.collapse(state, target, rng) == 1 {
-            self.apply_x(state, target);
+            apply_unitary(state, &Gate::X(VirtualQubit(target)));
         }
     }
 

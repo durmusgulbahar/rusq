@@ -1,5 +1,6 @@
-use rusq_core::{Gate, QuantumCircuit, Register, VirtualBit, VirtualQubit};
+use rusq_core::{Gate, ParameterExpr, QuantumCircuit, Register, VirtualQubit};
 use std::collections::{HashSet, VecDeque};
+use std::convert::Infallible;
 
 // ─── CouplingMap ──────────────────────────────────────────────────────────
 
@@ -203,8 +204,8 @@ impl TranspilerPass for TrivialLayout {
 /// The output is a physical circuit: one register `q` with one qubit per
 /// coupling-map node, and measurements remapped to wherever each qubit ended up.
 ///
-/// Limitation: `CCX` (Toffoli) is remapped but not routed — decompose it first
-/// if the hardware lacks a native 3-qubit interaction.
+/// Limitation: gates on three or more qubits (`CCX`, `cswap`, …) are remapped but not
+/// routed — decompose them first if the hardware has no such interaction.
 pub struct BasicSwapRouter {
     pub coupling_map: CouplingMap,
 }
@@ -272,20 +273,7 @@ impl BasicSwapRouter {
         layout: &mut Layout,
         out: &mut Vec<Gate>,
     ) -> Vec<(usize, usize)> {
-        let pq = |layout: &Layout, v: &VirtualQubit| VirtualQubit(layout.v_to_p[v.0]);
         match gate {
-            Gate::CX(a, b) | Gate::CZ(a, b) | Gate::SWAP(a, b) | Gate::CP(a, b, _) => {
-                let swaps = self.make_adjacent(a.0, b.0, layout, out);
-                let (pa, pb) = (pq(layout, a), pq(layout, b));
-                out.push(match gate {
-                    Gate::CX(..) => Gate::CX(pa, pb),
-                    Gate::CZ(..) => Gate::CZ(pa, pb),
-                    Gate::SWAP(..) => Gate::SWAP(pa, pb),
-                    Gate::CP(_, _, e) => Gate::CP(pa, pb, e.clone()),
-                    _ => unreachable!(),
-                });
-                swaps
-            }
             Gate::If {
                 condition,
                 then_branch,
@@ -306,9 +294,16 @@ impl BasicSwapRouter {
                 });
                 Vec::new()
             }
-            other => {
-                out.push(remap_gate(other, &layout.v_to_p));
-                Vec::new()
+            _ => {
+                let swaps = match gate.qubits().as_slice() {
+                    &[a, b] if gate.is_unitary() => self.make_adjacent(a, b, layout, out),
+                    _ => Vec::new(),
+                };
+                let to_physical = |q: VirtualQubit| VirtualQubit(layout.v_to_p[q.0]);
+                let same = |e: &ParameterExpr| Ok::<_, Infallible>(e.clone());
+                let Ok(gate) = gate.map(&to_physical, &same);
+                out.push(gate);
+                swaps
             }
         }
     }
@@ -355,49 +350,6 @@ impl TranspilerPass for OptimizationPass {
     fn run(&self, mut circuit: QuantumCircuit) -> QuantumCircuit {
         rusq_core::optimization::CircuitOptimizer::optimize(&mut circuit);
         circuit
-    }
-}
-
-// ─── Gate remapper ────────────────────────────────────────────────────────
-
-/// Returns a copy of `gate` with every qubit index translated through `v_to_p`.
-/// Classical bit indices are unchanged.
-fn remap_gate(gate: &Gate, v_to_p: &[usize]) -> Gate {
-    let p = |q: &VirtualQubit| VirtualQubit(v_to_p[q.0]);
-    let id = |b: &VirtualBit| *b;
-
-    match gate {
-        Gate::H(q) => Gate::H(p(q)),
-        Gate::X(q) => Gate::X(p(q)),
-        Gate::Y(q) => Gate::Y(p(q)),
-        Gate::Z(q) => Gate::Z(p(q)),
-        Gate::S(q) => Gate::S(p(q)),
-        Gate::Sdg(q) => Gate::Sdg(p(q)),
-        Gate::T(q) => Gate::T(p(q)),
-        Gate::Tdg(q) => Gate::Tdg(p(q)),
-        Gate::RX(q, e) => Gate::RX(p(q), e.clone()),
-        Gate::RY(q, e) => Gate::RY(p(q), e.clone()),
-        Gate::RZ(q, e) => Gate::RZ(p(q), e.clone()),
-        Gate::Measure(q, b) => Gate::Measure(p(q), id(b)),
-        Gate::Reset(q) => Gate::Reset(p(q)),
-        Gate::Barrier(qs) => Gate::Barrier(qs.iter().map(p).collect()),
-        Gate::DepolarizingNoise(q, pr) => Gate::DepolarizingNoise(p(q), *pr),
-        Gate::AmplitudeDamping(q, pr) => Gate::AmplitudeDamping(p(q), *pr),
-        Gate::PhaseDamping(q, pr) => Gate::PhaseDamping(p(q), *pr),
-        Gate::BitFlip(q, pr) => Gate::BitFlip(p(q), *pr),
-        Gate::PhaseFlip(q, pr) => Gate::PhaseFlip(p(q), *pr),
-        Gate::CX(c, t) => Gate::CX(p(c), p(t)),
-        Gate::CZ(c, t) => Gate::CZ(p(c), p(t)),
-        Gate::CP(c, t, e) => Gate::CP(p(c), p(t), e.clone()),
-        Gate::SWAP(a, b) => Gate::SWAP(p(a), p(b)),
-        Gate::CCX(c1, c2, t) => Gate::CCX(p(c1), p(c2), p(t)),
-        Gate::If {
-            condition,
-            then_branch,
-        } => Gate::If {
-            condition: *condition,
-            then_branch: then_branch.iter().map(|g| remap_gate(g, v_to_p)).collect(),
-        },
     }
 }
 
@@ -614,5 +566,63 @@ mod tests {
         let out = pm.run(qc);
         // H and CX are adjacent → no SWAPs; H·H cancellation doesn't apply here
         assert_eq!(out.instructions.len(), 2);
+    }
+
+    /// Gates of all kinds on qubits that are far apart, on a line: the same state after
+    /// the final permutation, and every two-qubit gate on neighbors.
+    #[test]
+    fn test_router_routes_every_two_qubit_gate() {
+        use rusq_sim::StatevectorSimulator;
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 4);
+        qc.add_classical_register("c", 1);
+        for q in 0..4 {
+            qc.u(q, 0.4 + 0.3 * q as f64, 1.1 * q as f64, 0.2);
+        }
+        qc.crx(0, 3, 0.7);
+        qc.rzz(3, 0, 0.5);
+        qc.cu(2, 0, 0.1, 0.2, 0.3);
+        qc.ecr(1, 3);
+        qc.rxx(0, 2, 1.7);
+        qc.csx(3, 1);
+        qc.ch(0, 3);
+        qc.p(2, 0.3);
+        qc.cp(1, 0, 0.9);
+
+        let coupling = CouplingMap::linear(4);
+        let mut routed = BasicSwapRouter {
+            coupling_map: CouplingMap::linear(4),
+        }
+        .run(qc.clone());
+        let two = |g: &&Gate| g.qubits().len() == 2;
+        for g in routed.instructions.iter().filter(two) {
+            let on = g.qubits();
+            assert!(coupling.is_connected(on[0], on[1]), "{g:?}");
+        }
+        // Undo the swaps of the router, the last one first.
+        let swaps = routed.instructions.iter();
+        let swaps: Vec<Gate> = swaps.filter(|g| g.name() == "swap").cloned().collect();
+        assert!(!swaps.is_empty());
+        routed.instructions.extend(swaps.into_iter().rev());
+        let a = StatevectorSimulator.run_statevector(&qc);
+        let b = StatevectorSimulator.run_statevector(&routed);
+        assert!(a.iter().zip(&b).all(|(a, b)| (a - b).norm() < 1e-12));
+    }
+
+    #[test]
+    fn test_router_keeps_parameters_and_leaves_larger_gates() {
+        let theta = rusq_core::Parameter::new("theta");
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 3);
+        qc.barrier_qubits(vec![0, 2]);
+        qc.rzz(0, 2, theta.clone() * 2.0);
+        qc.cswap(0, 1, 2);
+        let routed = BasicSwapRouter {
+            coupling_map: CouplingMap::linear(3),
+        }
+        .run(qc);
+        let names: Vec<String> = routed.instructions.iter().map(|g| g.name()).collect();
+        assert_eq!(names, ["barrier", "swap", "rzz", "cswap"]);
+        assert_eq!(routed.parameters(), [theta]);
     }
 }

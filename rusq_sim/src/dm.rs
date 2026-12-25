@@ -1,7 +1,7 @@
+use crate::kernel;
 use ndarray::Array2;
 use num_complex::Complex64;
-use rusq_core::{Gate, QuantumCircuit};
-use std::f64::consts::FRAC_1_SQRT_2;
+use rusq_core::{Gate, Matrix, QuantumCircuit};
 
 // ─── DensityMatrix ────────────────────────────────────────────────────────
 
@@ -172,26 +172,6 @@ fn project(dm: &DensityMatrix, qubit: usize, outcome: usize) -> DensityMatrix {
 
 fn apply_gate(dm: &mut DensityMatrix, gate: &Gate) {
     match gate {
-        Gate::X(t) => apply_sq(dm, t.0, gate_x()),
-        Gate::Y(t) => apply_sq(dm, t.0, gate_y()),
-        Gate::Z(t) => apply_sq(dm, t.0, gate_z()),
-        Gate::H(t) => apply_sq(dm, t.0, gate_h()),
-
-        Gate::S(t) => apply_sq(dm, t.0, gate_phase(std::f64::consts::FRAC_PI_2)),
-        Gate::Sdg(t) => apply_sq(dm, t.0, gate_phase(-std::f64::consts::FRAC_PI_2)),
-        Gate::T(t) => apply_sq(dm, t.0, gate_phase(std::f64::consts::FRAC_PI_4)),
-        Gate::Tdg(t) => apply_sq(dm, t.0, gate_phase(-std::f64::consts::FRAC_PI_4)),
-
-        Gate::RX(t, theta) => apply_sq(dm, t.0, gate_rx(theta.to_f64())),
-        Gate::RY(t, theta) => apply_sq(dm, t.0, gate_ry(theta.to_f64())),
-        Gate::RZ(t, theta) => apply_sq(dm, t.0, gate_rz(theta.to_f64())),
-
-        Gate::CX(c, t) => apply_cx_dm(dm, c.0, t.0),
-        Gate::CZ(c, t) => apply_cz_dm(dm, c.0, t.0),
-        Gate::CP(c, t, expr) => apply_cp_dm(dm, c.0, t.0, expr.to_f64()),
-        Gate::SWAP(a, b) => apply_swap_dm(dm, a.0, b.0),
-        Gate::CCX(c1, c2, t) => apply_ccx_dm(dm, c1.0, c2.0, t.0),
-
         Gate::Reset(q) => reset_dm(dm, q.0),
         Gate::Barrier(_) => {}
 
@@ -203,201 +183,37 @@ fn apply_gate(dm: &mut DensityMatrix, gate: &Gate) {
         Gate::PhaseDamping(t, p) => apply_phase_damping_dm(dm, t.0, *p),
 
         Gate::Measure(..) | Gate::If { .. } => unreachable!("handled in run()"),
-    }
-}
 
-// ─── Single-Qubit Gate Application ───────────────────────────────────────
-//
-// ρ → U_q ρ U_q†
-//
-// Left multiply:  for each column j, pair rows where bit `qubit` = 0 and 1.
-// Right multiply: for each row i, pair columns where bit `qubit` = 0 and 1.
-
-fn apply_sq(dm: &mut DensityMatrix, qubit: usize, u: [[Complex64; 2]; 2]) {
-    let dim = 1 << dm.num_qubits;
-
-    // Left: ρ ← U ⊗_q ρ  (apply U to row index)
-    for j in 0..dim {
-        for i in 0..dim {
-            if (i >> qubit) & 1 == 0 {
-                let i1 = i | (1 << qubit);
-                let v0 = dm.data[[i, j]];
-                let v1 = dm.data[[i1, j]];
-                dm.data[[i, j]] = u[0][0] * v0 + u[0][1] * v1;
-                dm.data[[i1, j]] = u[1][0] * v0 + u[1][1] * v1;
-            }
-        }
-    }
-
-    // Right: ρ ← ρ U† (apply U† to column index)
-    // (ρ U†)_{i,j} = Σ_k ρ_{i,k} U†_{k,j} = Σ_k ρ_{i,k} U_{j,k}*
-    // For j with bit_q=0: result = ρ[i,j]*U[0][0]* + ρ[i,j1]*U[0][1]*
-    // For j1 with bit_q=1: result = ρ[i,j]*U[1][0]* + ρ[i,j1]*U[1][1]*
-    for i in 0..dim {
-        for j in 0..dim {
-            if (j >> qubit) & 1 == 0 {
-                let j1 = j | (1 << qubit);
-                let v0 = dm.data[[i, j]];
-                let v1 = dm.data[[i, j1]];
-                dm.data[[i, j]] = u[0][0].conj() * v0 + u[0][1].conj() * v1;
-                dm.data[[i, j1]] = u[1][0].conj() * v0 + u[1][1].conj() * v1;
-            }
+        unitary => {
+            let u = unitary.unitary().unwrap_or_else(|e| panic!("{e}"));
+            let (data, n) = (&mut dm.data, dm.num_qubits);
+            sandwich(data, n, kernel::mask(&u.controls), &u.targets, &u.matrix);
         }
     }
 }
 
-// ─── Kraus Channel Application ────────────────────────────────────────────
-//
-// ρ → Σ_k K_k ρ K_k†
-//
-// For single-qubit Kraus operators acting on qubit `q` in an n-qubit space,
-// each K_k is a 2×2 matrix embedded as K_k ⊗ I_{rest}.
+/// ρ → K ρ K†. In memory the row index is above the column index, so ρ is like a state
+/// of twice as many qubits: K acts on the upper half, its conjugate on the lower.
+fn sandwich(
+    data: &mut Array2<Complex64>,
+    num_qubits: usize,
+    controls: usize,
+    targets: &[usize],
+    matrix: &Matrix,
+) {
+    let amps = data.as_slice_mut().expect("contiguous");
+    let rows: Vec<usize> = targets.iter().map(|t| t + num_qubits).collect();
+    kernel::apply(amps, controls << num_qubits, &rows, matrix);
+    kernel::apply(amps, controls, targets, &kernel::conjugated(matrix));
+}
 
+/// ρ → Σ_k K_k ρ K_k† for operators on one qubit.
 fn apply_kraus1(dm: &mut DensityMatrix, qubit: usize, kraus: &[[[Complex64; 2]; 2]]) {
-    let dim = 1 << dm.num_qubits;
-    let mut out = Array2::<Complex64>::zeros((dim, dim));
-
+    let mut out = Array2::<Complex64>::zeros(dm.data.dim());
     for k in kraus {
-        // Compute K ρ K†: start with a fresh copy of dm.data
-        let mut tmp = dm.data.clone();
-
-        // Left: tmp ← K tmp (act on row index)
-        for j in 0..dim {
-            for i in 0..dim {
-                if (i >> qubit) & 1 == 0 {
-                    let i1 = i | (1 << qubit);
-                    let v0 = tmp[[i, j]];
-                    let v1 = tmp[[i1, j]];
-                    tmp[[i, j]] = k[0][0] * v0 + k[0][1] * v1;
-                    tmp[[i1, j]] = k[1][0] * v0 + k[1][1] * v1;
-                }
-            }
-        }
-
-        // Right: tmp ← tmp K† (act on column index)
-        // (tmp K†)_{i,j} = Σ_k tmp_{i,k} K†_{k,j} = Σ_k tmp_{i,k} K_{j,k}*
-        // For j with bit_q=0: result = tmp[i,j]*K[0][0]* + tmp[i,j1]*K[0][1]*
-        // For j1 with bit_q=1: result = tmp[i,j]*K[1][0]* + tmp[i,j1]*K[1][1]*
-        for i in 0..dim {
-            for j in 0..dim {
-                if (j >> qubit) & 1 == 0 {
-                    let j1 = j | (1 << qubit);
-                    let v0 = tmp[[i, j]];
-                    let v1 = tmp[[i, j1]];
-                    tmp[[i, j]] = k[0][0].conj() * v0 + k[0][1].conj() * v1;
-                    tmp[[i, j1]] = k[1][0].conj() * v0 + k[1][1].conj() * v1;
-                }
-            }
-        }
-
-        out += &tmp;
-    }
-
-    dm.data = out;
-}
-
-// ─── Two- and Three-Qubit Gate Kernels ────────────────────────────────────
-//
-// These manipulate rows and columns directly using the same index-bit tricks
-// as the statevector kernels, but applied to both row and column indices.
-
-fn permute_index(idx: usize, qa: usize, qb: usize) -> usize {
-    let bit_a = (idx >> qa) & 1;
-    let bit_b = (idx >> qb) & 1;
-    let cleared = idx & !(1 << qa) & !(1 << qb);
-    cleared | (bit_b << qa) | (bit_a << qb)
-}
-
-fn apply_cx_dm(dm: &mut DensityMatrix, ctrl: usize, tgt: usize) {
-    apply_controlled_perm(dm, ctrl, tgt, |t_idx, qubit| t_idx ^ (1 << qubit));
-}
-
-fn apply_cz_dm(dm: &mut DensityMatrix, ctrl: usize, tgt: usize) {
-    let dim = 1 << dm.num_qubits;
-    for i in 0..dim {
-        for j in 0..dim {
-            let sign_i = if (i >> ctrl) & 1 == 1 && (i >> tgt) & 1 == 1 {
-                -1.0
-            } else {
-                1.0
-            };
-            let sign_j = if (j >> ctrl) & 1 == 1 && (j >> tgt) & 1 == 1 {
-                -1.0
-            } else {
-                1.0
-            };
-            dm.data[[i, j]] *= sign_i * sign_j;
-        }
-    }
-}
-
-fn apply_cp_dm(dm: &mut DensityMatrix, ctrl: usize, tgt: usize, theta: f64) {
-    let dim = 1 << dm.num_qubits;
-    let phase = Complex64::from_polar(1.0, theta);
-    for i in 0..dim {
-        for j in 0..dim {
-            let ph_i = if (i >> ctrl) & 1 == 1 && (i >> tgt) & 1 == 1 {
-                phase
-            } else {
-                Complex64::new(1.0, 0.0)
-            };
-            let ph_j = if (j >> ctrl) & 1 == 1 && (j >> tgt) & 1 == 1 {
-                phase.conj()
-            } else {
-                Complex64::new(1.0, 0.0)
-            };
-            dm.data[[i, j]] *= ph_i * ph_j;
-        }
-    }
-}
-
-fn apply_swap_dm(dm: &mut DensityMatrix, qa: usize, qb: usize) {
-    let dim = 1 << dm.num_qubits;
-    let mut out = Array2::<Complex64>::zeros((dim, dim));
-    for i in 0..dim {
-        for j in 0..dim {
-            out[[permute_index(i, qa, qb), permute_index(j, qa, qb)]] = dm.data[[i, j]];
-        }
-    }
-    dm.data = out;
-}
-
-fn apply_ccx_dm(dm: &mut DensityMatrix, c1: usize, c2: usize, tgt: usize) {
-    let dim = 1 << dm.num_qubits;
-    let ccx_map = |idx: usize| -> usize {
-        if (idx >> c1) & 1 == 1 && (idx >> c2) & 1 == 1 {
-            idx ^ (1 << tgt)
-        } else {
-            idx
-        }
-    };
-    let mut out = Array2::<Complex64>::zeros((dim, dim));
-    for i in 0..dim {
-        for j in 0..dim {
-            out[[ccx_map(i), ccx_map(j)]] = dm.data[[i, j]];
-        }
-    }
-    dm.data = out;
-}
-
-// Controlled permutation helper for CX-like gates.
-fn apply_controlled_perm<F>(dm: &mut DensityMatrix, ctrl: usize, tgt: usize, flip: F)
-where
-    F: Fn(usize, usize) -> usize,
-{
-    let dim = 1 << dm.num_qubits;
-    let map = |idx: usize| -> usize {
-        if (idx >> ctrl) & 1 == 1 {
-            flip(idx, tgt)
-        } else {
-            idx
-        }
-    };
-    let mut out = Array2::<Complex64>::zeros((dim, dim));
-    for i in 0..dim {
-        for j in 0..dim {
-            out[[map(i), map(j)]] = dm.data[[i, j]];
-        }
+        let mut term = dm.data.clone();
+        sandwich(&mut term, dm.num_qubits, 0, &[qubit], &Matrix::One(*k));
+        out += &term;
     }
     dm.data = out;
 }
@@ -482,41 +298,6 @@ fn apply_phase_damping_dm(dm: &mut DensityMatrix, qubit: usize, p: f64) {
         [[c(0.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(p.sqrt(), 0.0)]],
     ];
     apply_kraus1(dm, qubit, &kraus);
-}
-
-// ─── Unitary Matrices ─────────────────────────────────────────────────────
-
-fn gate_x() -> [[Complex64; 2]; 2] {
-    [[c(0.0, 0.0), c(1.0, 0.0)], [c(1.0, 0.0), c(0.0, 0.0)]]
-}
-fn gate_y() -> [[Complex64; 2]; 2] {
-    [[c(0.0, 0.0), c(0.0, -1.0)], [c(0.0, 1.0), c(0.0, 0.0)]]
-}
-fn gate_z() -> [[Complex64; 2]; 2] {
-    [[c(1.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(-1.0, 0.0)]]
-}
-fn gate_h() -> [[Complex64; 2]; 2] {
-    let s = FRAC_1_SQRT_2;
-    [[c(s, 0.0), c(s, 0.0)], [c(s, 0.0), c(-s, 0.0)]]
-}
-fn gate_phase(theta: f64) -> [[Complex64; 2]; 2] {
-    let e = Complex64::from_polar(1.0, theta);
-    [[c(1.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), e]]
-}
-fn gate_rx(theta: f64) -> [[Complex64; 2]; 2] {
-    let cos = Complex64::new((theta / 2.0).cos(), 0.0);
-    let sin = Complex64::new(0.0, -(theta / 2.0).sin());
-    [[cos, sin], [sin, cos]]
-}
-fn gate_ry(theta: f64) -> [[Complex64; 2]; 2] {
-    let cos = Complex64::new((theta / 2.0).cos(), 0.0);
-    let sin = Complex64::new((theta / 2.0).sin(), 0.0);
-    [[cos, -sin], [sin, cos]]
-}
-fn gate_rz(theta: f64) -> [[Complex64; 2]; 2] {
-    let ep = Complex64::from_polar(1.0, theta / 2.0);
-    let em = Complex64::from_polar(1.0, -theta / 2.0);
-    [[em, c(0.0, 0.0)], [c(0.0, 0.0), ep]]
 }
 
 // ─── Unit Tests ───────────────────────────────────────────────────────────

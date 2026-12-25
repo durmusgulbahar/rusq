@@ -7,8 +7,8 @@
 
 > ⚠️ Rusq is **pre-1.0** and under active development. APIs will change.
 
-Rusq lets you build quantum circuits, simulate them (with noise), compile them
-to OpenQASM 3, transpile them for real hardware, and run them on IBM Quantum.
+Rusq lets you build quantum circuits, simulate them (with noise), read and
+write OpenQASM, transpile them for real hardware, and run them on IBM Quantum.
 It is designed around one goal: making large **QEC simulations** (repetition
 codes, surface codes, threshold studies) fast and reproducible.
 
@@ -32,6 +32,8 @@ qc.measure(q + 1, c + 1);
 println!("{}", qc.draw());
 let result = StatevectorSimulator.run(&qc, 1000);   // ≈ {"00": 500, "11": 500}
 let qasm = OpenQasm3Generator.generate(&qc).unwrap();
+let same = rusq_qasm::parse(&qasm).unwrap();        // also reads OpenQASM 2
+assert_eq!(same.instructions, qc.instructions);
 ```
 
 ```text
@@ -92,10 +94,10 @@ rusq.estimate(c, 1_000_000, seed=1)   # sample + decode in Rust: {'errors': ...,
 
 | Area | What you get |
 |---|---|
-| **Circuits** | H, X, Y, Z, S, S†, T, T†, RX/RY/RZ, CX, CZ, CP, SWAP, CCX · named quantum & classical registers · `compose` · symbolic `Parameter`s with `bind` · mid-circuit measurement, reset, nested `if` (feed-forward) |
+| **Circuits** | Qiskit's standard gates: H, X, Y, Z, S, T, √X, P, RX/RY/RZ, U, CX, CZ, CP, SWAP, RXX/RYY/RZZ, ECR, CCX, … and any of them with more controls · named quantum & classical registers · `compose`, `inverse`, `power`, `depth`, `count_ops` · symbolic `Parameter`s, their sums and multiples, with `bind` · mid-circuit measurement, reset, nested `if` (feed-forward) |
 | **Simulation** | Statevector simulator (bitwise kernels, shots parallelised with Rayon) · density-matrix simulator (exact Kraus channels, purity, fidelity, ⟨Z⟩) |
 | **Noise** | Depolarizing, bit flip, phase flip, amplitude damping (T1), phase damping (T2) |
-| **Compilation** | Peephole optimizer · `PassManager` · coupling maps (linear, ring, grid, full) · layout & SWAP routing · OpenQASM 3.0 export |
+| **Compilation** | Peephole optimizer · `PassManager` · coupling maps (linear, ring, grid, full) · layout & SWAP routing · writes OpenQASM 3, reads OpenQASM 2 and 3 |
 | **Algorithms** | QFT / inverse QFT · Grover · QAOA MaxCut (parameterised) |
 | **Error correction** | Stim-compatible circuits, sampling and detector error models · code generators (repetition, surface, color, CSS, bivariate bicycle) · matching, correlated matching, BP+OSD and Relay-BP decoders · leakage · shortest logical errors, and where in the circuit errors come from · Pauli strings and Clifford tableaus · command line and Python |
 | **Execution** | `QuantumProvider` trait · local simulator provider · IBM Quantum Platform (Sampler V2 REST API; needs ISA circuits, not yet verified live) |
@@ -107,7 +109,7 @@ rusq.estimate(c, 1_000_000, seed=1)   # sample + decode in Rust: {'errors': ...,
 |---|---|
 | [`rusq_core`](rusq_core) | Intermediate representation: `Gate`, `QuantumCircuit`, parameters, optimizer, drawer |
 | [`rusq_sim`](rusq_sim) | Statevector and density-matrix simulators |
-| [`rusq_qasm`](rusq_qasm) | OpenQASM 3.0 code generation |
+| [`rusq_qasm`](rusq_qasm) | Writes OpenQASM 3; reads OpenQASM 2 and 3 (gate definitions, modifiers, `if` / `else`) |
 | [`rusq_transpile`](rusq_transpile) | Layout, routing and optimisation passes |
 | [`rusq_algorithms`](rusq_algorithms) | Ready-made algorithm circuits |
 | [`rusq_providers`](rusq_providers) | Local and cloud (IBM Quantum) execution backends |
@@ -125,7 +127,8 @@ QASM, hardware providers) at the bottom.
 Circuits and models from outside cannot exhaust the machine: a simulation, analysis or
 decoder that would take more than 4 GiB is refused with an error (set
 `RUSQ_MAX_MEMORY_GIB` to change this), as are `REPEAT` blocks nested more than 256 deep
-and circuits of more than 2^32 steps. See `rusq_stab::limits`.
+and circuits of more than 2^32 steps. See `rusq_stab::limits`. An OpenQASM program may
+stand for at most 10 million operations and 2^24 qubits; no files are read for `include`.
 
 ## Development
 

@@ -74,8 +74,23 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   `rusq diagram`. The text is the same as Stim's `timeline-text`; also as an SVG image.
 - [User guide](docs/guide.md): from a circuit to a logical error rate. The tests run its
   examples.
+- Gates: `id`, `sx`, `sxdg`, `p`, `u`, `cy`, `ch`, `csx`, `crx`, `cry`, `crz`, `cu`, `rxx`,
+  `ryy`, `rzz`, `ecr`, `ccz`, `cswap`, `mcx`, and any gate with any number of controls
+  (`QuantumCircuit::controlled`). Both simulators, the drawer, the router and OpenQASM know
+  all of them; the matrices are Qiskit's.
+- `QuantumCircuit::inverse`, `power`, `depth`, `count_ops`; `Gate::inverse`, `unitary`,
+  `name`, `angles`, `map`.
+- Sums and multiples of parameters as angles: `theta * 2.0 + phi`.
+- `rusq_qasm::parse` reads OpenQASM 2 and 3: gate definitions, `ctrl` / `negctrl` / `inv` /
+  `pow`, inputs, `if` / `else`, the gates of `qelib1.inc` and `stdgates.inc`. Errors name
+  the line. Programs from outside are safe to read: no files are opened, and small programs
+  that would expand to huge circuits are refused.
 
 ### Changed
+- **Breaking:** `Gate` and `ParameterExpr` have new variants, and the simulators' gate
+  kernels are one now: the density-matrix simulator is 2-5x faster on most single-qubit
+  gates, the statevector simulator about as fast as before (Hadamard gates 2.6x faster,
+  RX 16% slower at 20 qubits).
 - `rust_matching` updated to `3c08040`: matching is 12-17% faster at high noise
   (p = 0.005), the predictions are the same; models with weights that round below zero
   load (PyMatching issue 196); `Matching::set_reweighting_strength`.
@@ -84,6 +99,9 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   bit-identical results.
 
 ### Fixed
+- OpenQASM export wrote angles with 10 decimals; they are now exact.
+- OpenQASM export accepted registers and parameters with the name of a gate (`p`, `sx`,
+  `cu`, …), which gives an invalid program. This is now an error.
 - Samplers made without a seed took it from the clock: on macOS, two made in the same
   microsecond gave the same shots. The seed now comes from the operating system.
 - BP+OSD ignored `osd_order` without a word when `osd_method` was `osd0` (the default);

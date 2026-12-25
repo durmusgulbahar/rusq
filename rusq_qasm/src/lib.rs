@@ -1,3 +1,10 @@
+//! OpenQASM: writing version 3 ([`OpenQasm3Generator`]), reading versions 2 and 3
+//! ([`parse()`]).
+
+mod parse;
+
+pub use parse::parse;
+
 use rusq_core::{Gate, QuantumCircuit};
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -17,6 +24,12 @@ impl QuantumBackend for OpenQasm3Generator {
         let mut code = String::new();
 
         writeln!(&mut code, "OPENQASM 3.0;\ninclude \"stdgates.inc\";\n").unwrap();
+
+        let mut used = [false; DEFINED.len()];
+        used_definitions(&circuit.instructions, &mut used);
+        for ((_, definition), _) in DEFINED.iter().zip(used).filter(|(_, used)| *used) {
+            writeln!(&mut code, "{definition}").unwrap();
+        }
 
         // Qubit register declarations
         if circuit.registers.is_empty() {
@@ -60,8 +73,37 @@ impl QuantumBackend for OpenQasm3Generator {
     }
 }
 
-/// OpenQASM 3 keywords, types and built-in constants and functions, and the gates this
-/// generator uses from `stdgates.inc`: names a program cannot declare again.
+/// The gates of `stdgates.inc`.
+const STANDARD: &[&str] = &[
+    "p", "x", "y", "z", "h", "s", "sdg", "t", "tdg", "sx", "rx", "ry", "rz", "cx", "cy", "cz",
+    "cp", "crx", "cry", "crz", "ch", "swap", "ccx", "cswap", "cu", "CX", "phase", "cphase", "id",
+    "u1", "u2", "u3",
+];
+
+/// Gates that `stdgates.inc` does not have. The definitions are right up to a global phase
+/// (exactly right for `ecr`, whose phase `gphase` sets), so that they can be controlled.
+const DEFINED: [(&str, &str); 4] = [
+    (
+        "rxx",
+        "gate rxx(theta) a, b { h a; h b; cx a, b; rz(theta) b; cx a, b; h b; h a; }",
+    ),
+    (
+        "ryy",
+        "gate ryy(theta) a, b { rx(pi/2) a; rx(pi/2) b; cx a, b; rz(theta) b; cx a, b; \
+         rx(-pi/2) b; rx(-pi/2) a; }",
+    ),
+    (
+        "rzz",
+        "gate rzz(theta) a, b { cx a, b; rz(theta) b; cx a, b; }",
+    ),
+    (
+        "ecr",
+        "gate ecr a, b { gphase(-pi/4); s a; sx b; cx a, b; x a; }",
+    ),
+];
+
+/// OpenQASM 3 keywords, types and built-in constants and functions: names a program cannot
+/// declare. (Nor those of the gates above.)
 const RESERVED: &[&str] = &[
     "OPENQASM",
     "include",
@@ -120,8 +162,11 @@ const RESERVED: &[&str] = &[
     "false",
     "im",
     "pi",
+    "π",
     "tau",
+    "τ",
     "euler",
+    "ℇ",
     "arccos",
     "arcsin",
     "arctan",
@@ -141,24 +186,12 @@ const RESERVED: &[&str] = &[
     "sqrt",
     "tan",
     "U",
-    "CX",
-    "h",
-    "x",
-    "y",
-    "z",
-    "s",
-    "sdg",
-    "t",
-    "tdg",
-    "rx",
-    "ry",
-    "rz",
-    "cx",
-    "cz",
-    "cp",
-    "swap",
-    "ccx",
 ];
+
+fn is_reserved(name: &str) -> bool {
+    let is_defined = DEFINED.iter().any(|(gate, _)| *gate == name);
+    is_defined || RESERVED.contains(&name) || STANDARD.contains(&name)
+}
 
 /// Register and parameter names go into the program as they are, so a name such as
 /// `q; reset r` would add statements to it. Each must be a new identifier.
@@ -176,14 +209,14 @@ fn check_names(circuit: &QuantumCircuit) -> Result<(), String> {
     names.extend(params.iter().map(|p| p.name.as_str()));
     let mut seen = HashSet::new();
     for name in names {
-        let letter = |c: char| c.is_ascii_alphabetic() || c == '_';
+        let letter = |c: char| c.is_alphabetic() || c == '_';
         if !name.starts_with(letter) || !name.chars().all(|c| letter(c) || c.is_ascii_digit()) {
             return Err(format!(
                 "{name:?} is not a valid name: use letters, digits and '_', not starting with \
                  a digit"
             ));
         }
-        if RESERVED.contains(&name) {
+        if is_reserved(name) {
             return Err(format!("{name:?} is a reserved word of OpenQASM 3"));
         }
         if !seen.insert(name) {
@@ -231,74 +264,57 @@ fn resolve_bit(index: usize, circuit: &QuantumCircuit) -> Result<String, String>
         })
 }
 
+/// A gate as OpenQASM writes it, with modifiers and angles, without the qubits.
+fn call(gate: &Gate) -> String {
+    let (controls, base) = gate.split_controls();
+    let mut angles: Vec<String> = base.angles().iter().map(|a| a.to_string()).collect();
+    let mut num_controls = controls.len();
+    let mut name = gate.name();
+    if matches!(base, Gate::U(..)) {
+        name = "U".into();
+        if num_controls > 0 {
+            // Not `ctrl @ U`: the U of OpenQASM 3 has another phase, and not every reader
+            // knows that. All agree on `cu`.
+            name = "cu".into();
+            num_controls -= 1;
+            angles.push("0.0".into());
+        }
+    } else if STANDARD.contains(&name.as_str()) {
+        num_controls = 0;
+    } else {
+        name = match base {
+            Gate::SXdg(_) => "inv @ sx".into(),
+            _ => base.name(),
+        };
+    }
+    let modifier = match num_controls {
+        0 => String::new(),
+        1 => "ctrl @ ".into(),
+        n => format!("ctrl({n}) @ "),
+    };
+    match angles.is_empty() {
+        true => modifier + &name,
+        false => format!("{modifier}{name}({})", angles.join(", ")),
+    }
+}
+
+/// Which of the gates in `DEFINED` are used.
+fn used_definitions(gates: &[Gate], used: &mut [bool; DEFINED.len()]) {
+    for gate in gates {
+        if let Gate::If { then_branch, .. } = gate {
+            used_definitions(then_branch, used);
+        }
+        let name = gate.split_controls().1.name();
+        if let Some(k) = DEFINED.iter().position(|(n, _)| *n == name) {
+            used[k] = true;
+        }
+    }
+}
+
 fn translate_gate(gate: &Gate, level: usize, ctx: &QuantumCircuit) -> Result<String, String> {
     let prefix = indent(level);
 
     match gate {
-        // --- Single Qubit Gates ---
-        Gate::H(q) => Ok(format!("{}h {};", prefix, resolve_qubit(q.0, ctx)?)),
-        Gate::X(q) => Ok(format!("{}x {};", prefix, resolve_qubit(q.0, ctx)?)),
-        Gate::Y(q) => Ok(format!("{}y {};", prefix, resolve_qubit(q.0, ctx)?)),
-        Gate::Z(q) => Ok(format!("{}z {};", prefix, resolve_qubit(q.0, ctx)?)),
-        Gate::S(q) => Ok(format!("{}s {};", prefix, resolve_qubit(q.0, ctx)?)),
-        Gate::Sdg(q) => Ok(format!("{}sdg {};", prefix, resolve_qubit(q.0, ctx)?)),
-        Gate::T(q) => Ok(format!("{}t {};", prefix, resolve_qubit(q.0, ctx)?)),
-        Gate::Tdg(q) => Ok(format!("{}tdg {};", prefix, resolve_qubit(q.0, ctx)?)),
-
-        // --- Parametric Gates (Rotations) ---
-        Gate::RX(q, expr) => Ok(format!(
-            "{}rx({}) {};",
-            prefix,
-            expr,
-            resolve_qubit(q.0, ctx)?
-        )),
-        Gate::RY(q, expr) => Ok(format!(
-            "{}ry({}) {};",
-            prefix,
-            expr,
-            resolve_qubit(q.0, ctx)?
-        )),
-        Gate::RZ(q, expr) => Ok(format!(
-            "{}rz({}) {};",
-            prefix,
-            expr,
-            resolve_qubit(q.0, ctx)?
-        )),
-
-        // --- Multi-Qubit Gates ---
-        Gate::CX(c, t) => Ok(format!(
-            "{}cx {}, {};",
-            prefix,
-            resolve_qubit(c.0, ctx)?,
-            resolve_qubit(t.0, ctx)?
-        )),
-        Gate::CZ(c, t) => Ok(format!(
-            "{}cz {}, {};",
-            prefix,
-            resolve_qubit(c.0, ctx)?,
-            resolve_qubit(t.0, ctx)?
-        )),
-        Gate::CP(c, t, e) => Ok(format!(
-            "{}cp({}) {}, {};",
-            prefix,
-            e,
-            resolve_qubit(c.0, ctx)?,
-            resolve_qubit(t.0, ctx)?
-        )),
-        Gate::SWAP(a, b) => Ok(format!(
-            "{}swap {}, {};",
-            prefix,
-            resolve_qubit(a.0, ctx)?,
-            resolve_qubit(b.0, ctx)?
-        )),
-        Gate::CCX(c1, c2, t) => Ok(format!(
-            "{}ccx {}, {}, {};",
-            prefix,
-            resolve_qubit(c1.0, ctx)?,
-            resolve_qubit(c2.0, ctx)?,
-            resolve_qubit(t.0, ctx)?
-        )),
-
         // --- Measurement & Reset ---
         Gate::Measure(q, b) => Ok(format!(
             "{}{} = measure {};",
@@ -373,6 +389,12 @@ fn translate_gate(gate: &Gate, level: usize, ctx: &QuantumCircuit) -> Result<Str
             }
             block.push_str(&format!("{}}}", prefix));
             Ok(block)
+        }
+
+        unitary => {
+            let qubits = unitary.qubits().into_iter().map(|q| resolve_qubit(q, ctx));
+            let qubits = qubits.collect::<Result<Vec<_>, _>>()?.join(", ");
+            Ok(format!("{prefix}{} {qubits};", call(unitary)))
         }
     }
 }
@@ -500,7 +522,7 @@ mod tests {
         let mut qc = QuantumCircuit::new();
         let q = qc.add_register("q", 1);
         qc.rx(q, 0.5);
-        assert!(emit(&qc).contains("rx(0.5000000000) q[0];"));
+        assert!(emit(&qc).contains("rx(0.5) q[0];"));
     }
 
     /// Free parameters must be declared as `input` so the program is valid OpenQASM 3.
@@ -540,7 +562,13 @@ mod tests {
             "q r",
             "q[0]",
             "q//",
-            "é",
+            "²",
+            "a²",
+            "π",
+            "ecr",
+            "sx",
+            "p",
+            "cu",
             "qubit",
             "measure",
             "pi",

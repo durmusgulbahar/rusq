@@ -22,6 +22,12 @@ pub enum RusqError {
     #[error("Invalid noise probability {0}: must be in [0.0, 1.0]")]
     InvalidProbability(f64),
 
+    #[error("Invalid angle {0}: must be a finite number")]
+    InvalidAngle(f64),
+
+    #[error("'{0}' is not a unitary gate")]
+    NotUnitary(String),
+
     #[error("Unbound parameter '{0}': call circuit.bind() before simulation")]
     UnboundParameter(String),
 }

@@ -914,6 +914,7 @@ dependencies = [
 name = "rusq_core"
 version = "0.1.0"
 dependencies = [
+ "num-complex",
  "thiserror",
 ]
 
@@ -946,7 +947,11 @@ dependencies = [
 name = "rusq_qasm"
 version = "0.1.0"
 dependencies = [
+ "num-complex",
  "rusq_core",
+ "rusq_sim",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -958,6 +963,8 @@ dependencies = [
  "rand",
  "rayon",
  "rusq_core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

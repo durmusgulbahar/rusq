@@ -148,47 +148,6 @@ fn gate_qubits(gate: &Gate) -> Vec<usize> {
 
 fn place_gate(qg: &mut [Vec<String>], cg: &mut [Vec<String>], gate: &Gate, col: usize) {
     match gate {
-        Gate::H(t) => qg[t.0][col] = "H".into(),
-        Gate::X(t) => qg[t.0][col] = "X".into(),
-        Gate::Y(t) => qg[t.0][col] = "Y".into(),
-        Gate::Z(t) => qg[t.0][col] = "Z".into(),
-        Gate::S(t) => qg[t.0][col] = "S".into(),
-        Gate::Sdg(t) => qg[t.0][col] = "S\u{2020}".into(), // S†
-        Gate::T(t) => qg[t.0][col] = "T".into(),
-        Gate::Tdg(t) => qg[t.0][col] = "T\u{2020}".into(), // T†
-
-        Gate::RX(t, e) => qg[t.0][col] = format!("Rx({})", fmt_angle(e)),
-        Gate::RY(t, e) => qg[t.0][col] = format!("Ry({})", fmt_angle(e)),
-        Gate::RZ(t, e) => qg[t.0][col] = format!("Rz({})", fmt_angle(e)),
-
-        Gate::CX(c, t) => {
-            qg[c.0][col] = "\u{25cf}".into(); // ●
-            qg[t.0][col] = "\u{2295}".into(); // ⊕
-            fill_span(qg, col, c.0, t.0);
-        }
-        Gate::CZ(c, t) => {
-            qg[c.0][col] = "\u{25cf}".into();
-            qg[t.0][col] = "\u{25cf}".into();
-            fill_span(qg, col, c.0, t.0);
-        }
-        Gate::CP(c, t, e) => {
-            qg[c.0][col] = "\u{25cf}".into();
-            qg[t.0][col] = format!("P({})", fmt_angle(e));
-            fill_span(qg, col, c.0, t.0);
-        }
-        Gate::SWAP(a, b) => {
-            qg[a.0][col] = "\u{00d7}".into(); // ×
-            qg[b.0][col] = "\u{00d7}".into();
-            fill_span(qg, col, a.0, b.0);
-        }
-        Gate::CCX(c1, c2, t) => {
-            qg[c1.0][col] = "\u{25cf}".into();
-            qg[c2.0][col] = "\u{25cf}".into();
-            qg[t.0][col] = "\u{2295}".into();
-            let lo = c1.0.min(c2.0).min(t.0);
-            let hi = c1.0.max(c2.0).max(t.0);
-            fill_span(qg, col, lo, hi);
-        }
         Gate::Measure(q, b) => {
             qg[q.0][col] = "M".into();
             for row in qg.iter_mut().skip(q.0 + 1) {
@@ -215,12 +174,6 @@ fn place_gate(qg: &mut [Vec<String>], cg: &mut [Vec<String>], gate: &Gate, col: 
             fill_span(qg, col, lo, hi);
         }
 
-        Gate::DepolarizingNoise(t, _) => qg[t.0][col] = "Dep".into(),
-        Gate::AmplitudeDamping(t, _) => qg[t.0][col] = "AD".into(),
-        Gate::PhaseDamping(t, _) => qg[t.0][col] = "PD".into(),
-        Gate::BitFlip(t, _) => qg[t.0][col] = "BF".into(),
-        Gate::PhaseFlip(t, _) => qg[t.0][col] = "PF".into(),
-
         Gate::If {
             condition,
             then_branch,
@@ -235,6 +188,38 @@ fn place_gate(qg: &mut [Vec<String>], cg: &mut [Vec<String>], gate: &Gate, col: 
                         qg[q][col] = sym.clone();
                     }
                 }
+            }
+        }
+
+        _ => {
+            let (controls, base) = gate.split_controls();
+            for c in &controls {
+                qg[c.0][col] = "\u{25cf}".into(); // ●
+            }
+            let label = match base {
+                Gate::X(_) if !controls.is_empty() => "\u{2295}".into(), // ⊕
+                Gate::Z(_) if !controls.is_empty() => "\u{25cf}".into(),
+                Gate::SWAP(..) => "\u{00d7}".into(), // ×
+                _ => {
+                    let angles: Vec<String> = base.angles().into_iter().map(fmt_angle).collect();
+                    match angles.as_slice() {
+                        [] => symbol(&base),
+                        _ => format!("{}({})", symbol(&base), angles.join(",")),
+                    }
+                }
+            };
+            for (k, q) in base.qubits().into_iter().enumerate() {
+                // The two qubits of ECR have different roles.
+                let role = match base {
+                    Gate::ECR(..) => k.to_string(),
+                    _ => String::new(),
+                };
+                qg[q][col] = format!("{label}{role}");
+            }
+            let qubits = gate.qubits();
+            let (lo, hi) = (qubits.iter().min(), qubits.iter().max());
+            if let (Some(&lo), Some(&hi)) = (lo, hi) {
+                fill_span(qg, col, lo, hi);
             }
         }
     }
@@ -305,37 +290,46 @@ fn fmt_angle(e: &ParameterExpr) -> String {
             // Round to 2 decimal places for readability
             format!("{:.2}", v)
         }
-        ParameterExpr::Param(p) => p.name.clone(),
+        other => other.to_string(),
     }
 }
 
-fn gate_short_name(gate: &Gate) -> &str {
+/// The symbol of a gate without controls.
+fn symbol(gate: &Gate) -> String {
     match gate {
-        Gate::H(_) => "H",
-        Gate::X(_) => "X",
-        Gate::Y(_) => "Y",
-        Gate::Z(_) => "Z",
-        Gate::S(_) => "S",
-        Gate::Sdg(_) => "Sdg",
-        Gate::T(_) => "T",
-        Gate::Tdg(_) => "Tdg",
-        Gate::RX(..) => "Rx",
-        Gate::RY(..) => "Ry",
-        Gate::RZ(..) => "Rz",
-        Gate::CX(..) => "CX",
-        Gate::CZ(..) => "CZ",
-        Gate::CP(..) => "CP",
-        Gate::SWAP(..) => "SWAP",
-        Gate::CCX(..) => "CCX",
-        Gate::Measure(..) => "M",
-        Gate::Reset(_) => "R",
-        Gate::Barrier(_) => "|",
-        Gate::DepolarizingNoise(..) => "Dep",
-        Gate::AmplitudeDamping(..) => "AD",
-        Gate::PhaseDamping(..) => "PD",
-        Gate::BitFlip(..) => "BF",
-        Gate::PhaseFlip(..) => "PF",
-        Gate::If { .. } => "if",
+        Gate::Sdg(_) => "S\u{2020}".into(), // S†
+        Gate::Tdg(_) => "T\u{2020}".into(),
+        Gate::SX(_) => "\u{221a}X".into(), // √X
+        Gate::SXdg(_) => "\u{221a}X\u{2020}".into(),
+        Gate::DepolarizingNoise(..) => "Dep".into(),
+        Gate::AmplitudeDamping(..) => "AD".into(),
+        Gate::PhaseDamping(..) => "PD".into(),
+        Gate::BitFlip(..) => "BF".into(),
+        Gate::PhaseFlip(..) => "PF".into(),
+        Gate::I(_) => "I".into(),
+        Gate::RX(..) | Gate::RY(..) | Gate::RZ(..) => capitalized(&gate.name()),
+        Gate::RXX(..) | Gate::RYY(..) | Gate::RZZ(..) => capitalized(&gate.name()),
+        _ => gate.name().to_uppercase(),
+    }
+}
+
+fn capitalized(name: &str) -> String {
+    name[..1].to_uppercase() + &name[1..]
+}
+
+/// A name for a gate inside of an `if`.
+fn gate_short_name(gate: &Gate) -> String {
+    match gate {
+        Gate::Measure(..) => "M".into(),
+        Gate::Reset(_) => "R".into(),
+        Gate::Barrier(_) => "|".into(),
+        Gate::If { .. } => "if".into(),
+        Gate::Sdg(_) => "Sdg".into(),
+        Gate::Tdg(_) => "Tdg".into(),
+        _ => {
+            let (controls, base) = gate.split_controls();
+            "C".repeat(controls.len()) + &symbol(&base)
+        }
     }
 }
 
@@ -540,5 +534,38 @@ mod tests {
             "{out}"
         );
         assert!(col_of(&out, 1, "H") > cx, "{out}");
+    }
+
+    #[test]
+    fn test_draw_every_kind_of_gate() {
+        let theta = crate::Parameter::new("theta");
+        let mut c = QuantumCircuit::new();
+        c.add_register("q", 4);
+        c.add_classical_register("c", 1);
+        c.id(0);
+        c.sx(1);
+        c.sxdg(2);
+        c.p(3, 0.5);
+        c.u(0, theta.clone(), 0.5, -1.25);
+        c.cy(1, 3);
+        c.ch(2, 0);
+        c.csx(0, 1);
+        c.crx(0, 2, theta.clone() * 2.0);
+        c.cu(3, 0, 0.1, 0.2, 0.3);
+        c.rxx(0, 2, 0.5);
+        c.rzz(1, 2, theta);
+        c.ecr(3, 1);
+        c.cswap(1, 0, 3);
+        c.ccz(0, 1, 3);
+        c.mcx(&[0, 1, 3], 2);
+        let wanted = [
+            "q[0]: ────I─────U(theta,0.50,-1.25)──H──●─────────●────────U(0.10,0.20,0.30)──Rxx(0.50)────────────────────×──●──●──",
+            "q[1]: ───√X──────────────●───────────│──√X────────│────────────────│──────────────│──────Rzz(theta)──ECR1──●──●──●──",
+            "q[2]: ───√X†─────────────│───────────●──────Rx(2.0*theta)──────────│──────────Rxx(0.50)──Rzz(theta)────│───│──│──⊕──",
+            "q[3]: ─P(0.50)───────────Y─────────────────────────────────────────●─────────────────────────────────ECR0──×──●──●──",
+            "   c: ══════════════════════════════════════════════════════════════════════════════════════════════════════════════",
+        ];
+        let drawing = draw(&c);
+        assert_eq!(drawing.lines().collect::<Vec<_>>(), wanted, "\n{drawing}");
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "rusq_qasm"
-description = "OpenQASM 3.0 code generation for Rusq circuits"
+description = "Reads and writes OpenQASM for Rusq circuits"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,3 +12,9 @@ categories.workspace = true
 
 [dependencies]
 rusq_core = { workspace = true }
+
+[dev-dependencies]
+rusq_sim = { workspace = true }
+num-complex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }

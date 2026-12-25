@@ -48,20 +48,21 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
 - [ ] IBM hardware requires ISA circuits → basis-gate translation (see Phase 5)
 - [ ] Simulators return `Result` instead of panicking on invalid circuits / unbound parameters
 - [ ] QASM backend: use `RusqError` instead of `Result<_, String>`
-- [ ] Unify gate-kernel definitions (statevector and DM each define their own matrices)
+- [x] One definition of each gate (`Gate::unitary`) and one kernel for both simulators
 - [ ] Document the depolarizing convention (Rusq: X/Y/Z each p/3; Qiskit: p/4 incl. identity) and offer both
 - [ ] Router: route `CCX` (or decompose it first)
 
 ## Phase 2 — API completeness
 
-- [ ] More gates: `SX`, `U(θ,φ,λ)`, `P(θ)`, `CY`, `CH`, `CRX/CRY/CRZ`, `RXX/RZZ`, `CSWAP`, multi-controlled X/Z
-- [ ] `If` with `else` branch and register-valued conditions (`if (c == 5)`)
-- [ ] Parameter expressions (`2*theta + phi`), not just bare symbols
+- [x] More gates: `SX`, `U(θ,φ,λ)`, `P(θ)`, `CY`, `CH`, `CRX/CRY/CRZ`, `RXX/RYY/RZZ`, `ECR`, `CSWAP`, any gate with any number of controls
+- [ ] `If` with `else` branch and register-valued conditions (`if (c == 5)`) in the builder (the OpenQASM reader turns them into `if`s on single bits)
+- [x] Parameter expressions: sums and multiples (`2*theta + phi`)
 - [x] `QuantumCircuit::measure_all()`
 - [ ] Grover for n > 3 qubits (needs multi-controlled Z with ancillas)
-- [ ] `QuantumCircuit::inverse()`, `depth()`, `count_ops()`, `power()`
+- [x] `QuantumCircuit::inverse()`, `depth()`, `count_ops()`, `power()`
 - [ ] Observables & expectation values (`PauliString`, `SparsePauliOp`, `⟨ψ|H|ψ⟩`)
-- [ ] OpenQASM 3 **parser** (import circuits, round-trip tests)
+- [x] OpenQASM **parser**: version 2, and the circuits of version 3 (not: loops, subroutines, classical arithmetic, timing)
+- [ ] Python bindings of the circuit layer (`rusq_py` has the QEC layer only)
 - [ ] `serde` support for circuits and results (JSON)
 
 ## Phase 3 — QEC toolkit (thesis core)
