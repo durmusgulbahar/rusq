@@ -57,6 +57,9 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   work released from the GIL and spread over all cores.
 
 ### Changed
+- `rust_matching` updated to `3c08040`: matching is 12-17% faster at high noise
+  (p = 0.005), the predictions are the same; models with weights that round below zero
+  load (PyMatching issue 196); `Matching::set_reweighting_strength`.
 - Frame simulator: vectorizable gate loops (NEON / SSE2 / AVX2 via the compiler), no
   per-measurement allocations, circuit checked once per run; sampling 1.5–1.6x faster,
   bit-identical results.
