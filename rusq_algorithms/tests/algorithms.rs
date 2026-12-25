@@ -16,7 +16,7 @@ fn apply_to_basis(n: usize, x: usize, op: &QuantumCircuit) -> Vec<Complex64> {
         }
     }
     qc.compose(op);
-    StatevectorSimulator.run_statevector(&qc).to_vec()
+    StatevectorSimulator.run_statevector(&qc).unwrap().to_vec()
 }
 
 /// QFT|x⟩ = 1/√N Σ_k e^{2πi·xk/N} |k⟩, sign = +1; inverse uses sign = −1.
@@ -52,11 +52,11 @@ fn inverse_qft_matches_inverse_dft() {
 #[test]
 fn grover_finds_every_target() {
     // n = 1 is excluded: with N = 2 Grover cannot amplify (always 50/50)
-    for n in 2..=3 {
+    for n in 2..=6 {
         for target in 0..(1 << n) {
             let mut qc = grover(n, target, optimal_iterations(n));
             qc.measure_all();
-            let result = StatevectorSimulator.run(&qc, 4_000);
+            let result = StatevectorSimulator.run(&qc, 4_000).unwrap();
             let (best, _) = result.most_probable().unwrap();
             let want: String = (0..n)
                 .map(|b| if (target >> b) & 1 == 1 { '1' } else { '0' })
@@ -68,6 +68,25 @@ fn grover_finds_every_target() {
             );
         }
     }
+}
+
+#[test]
+fn large_qft_has_the_smallest_angles() {
+    // 2^-69 π and smaller: once this overflowed an integer.
+    let mut angles: Vec<f64> = qft(70)
+        .instructions
+        .iter()
+        .flat_map(|g| g.angles().into_iter().map(|a| a.to_f64()))
+        .collect();
+    angles.sort_by(f64::total_cmp);
+    assert_eq!(angles[0], std::f64::consts::PI / 2_f64.powi(69));
+    let undo = inverse_qft(70);
+    let first = undo.instructions.iter().flat_map(|g| g.angles());
+    assert_eq!(
+        first.map(|a| a.to_f64()).fold(f64::MIN, f64::max),
+        -angles[0]
+    );
+    assert_eq!(optimal_iterations(20), 804);
 }
 
 #[test]

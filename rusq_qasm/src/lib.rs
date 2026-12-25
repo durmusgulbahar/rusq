@@ -5,72 +5,76 @@ mod parse;
 
 pub use parse::parse;
 
-use rusq_core::{Gate, QuantumCircuit};
+use rusq_core::{Gate, QuantumCircuit, RusqError};
 use std::collections::HashSet;
 use std::fmt::Write;
 
 /// The Universal Backend Trait
 /// Any generator (QASM, Quil, Simulator) must implement this.
 pub trait QuantumBackend {
-    fn generate(&self, circuit: &QuantumCircuit) -> Result<String, String>;
+    fn generate(&self, circuit: &QuantumCircuit) -> Result<String, RusqError>;
 }
 
 pub struct OpenQasm3Generator;
 
 impl QuantumBackend for OpenQasm3Generator {
-    fn generate(&self, circuit: &QuantumCircuit) -> Result<String, String> {
-        circuit.validate().map_err(|e| e.to_string())?;
-        check_names(circuit)?;
-        let mut code = String::new();
-
-        writeln!(&mut code, "OPENQASM 3.0;\ninclude \"stdgates.inc\";\n").unwrap();
-
-        let mut used = [false; DEFINED.len()];
-        used_definitions(&circuit.instructions, &mut used);
-        for ((_, definition), _) in DEFINED.iter().zip(used).filter(|(_, used)| *used) {
-            writeln!(&mut code, "{definition}").unwrap();
-        }
-
-        // Qubit register declarations
-        if circuit.registers.is_empty() {
-            if circuit.num_qubits > 0 {
-                writeln!(&mut code, "qubit[{}] q;", circuit.num_qubits).unwrap();
-            }
-        } else {
-            for reg in &circuit.registers {
-                writeln!(&mut code, "qubit[{}] {};", reg.size, reg.name).unwrap();
-            }
-        }
-
-        // Classical register declarations — named if available, fallback to 'c'
-        if circuit.classical_registers.is_empty() {
-            if circuit.num_bits > 0 {
-                writeln!(&mut code, "bit[{}] c;\n", circuit.num_bits).unwrap();
-            }
-        } else {
-            for reg in &circuit.classical_registers {
-                writeln!(&mut code, "bit[{}] {};", reg.size, reg.name).unwrap();
-            }
-            writeln!(&mut code).unwrap();
-        }
-
-        // Free (unbound) parameters become program inputs
-        let params = circuit.parameters();
-        for param in &params {
-            writeln!(&mut code, "input float[64] {};", param.name).unwrap();
-        }
-        if !params.is_empty() {
-            writeln!(&mut code).unwrap();
-        }
-
-        // Translate instructions
-        for gate in &circuit.instructions {
-            let line = translate_gate(gate, 0, circuit)?;
-            writeln!(&mut code, "{}", line).map_err(|e| e.to_string())?;
-        }
-
-        Ok(code)
+    fn generate(&self, circuit: &QuantumCircuit) -> Result<String, RusqError> {
+        circuit.validate()?;
+        write_program(circuit).map_err(RusqError::OpenQasm)
     }
+}
+
+fn write_program(circuit: &QuantumCircuit) -> Result<String, String> {
+    check_names(circuit)?;
+    let mut code = String::new();
+
+    writeln!(&mut code, "OPENQASM 3.0;\ninclude \"stdgates.inc\";\n").unwrap();
+
+    let mut used = [false; DEFINED.len()];
+    used_definitions(&circuit.instructions, &mut used);
+    for ((_, definition), _) in DEFINED.iter().zip(used).filter(|(_, used)| *used) {
+        writeln!(&mut code, "{definition}").unwrap();
+    }
+
+    // Qubit register declarations
+    if circuit.registers.is_empty() {
+        if circuit.num_qubits > 0 {
+            writeln!(&mut code, "qubit[{}] q;", circuit.num_qubits).unwrap();
+        }
+    } else {
+        for reg in &circuit.registers {
+            writeln!(&mut code, "qubit[{}] {};", reg.size, reg.name).unwrap();
+        }
+    }
+
+    // Classical register declarations — named if available, fallback to 'c'
+    if circuit.classical_registers.is_empty() {
+        if circuit.num_bits > 0 {
+            writeln!(&mut code, "bit[{}] c;\n", circuit.num_bits).unwrap();
+        }
+    } else {
+        for reg in &circuit.classical_registers {
+            writeln!(&mut code, "bit[{}] {};", reg.size, reg.name).unwrap();
+        }
+        writeln!(&mut code).unwrap();
+    }
+
+    // Free (unbound) parameters become program inputs
+    let params = circuit.parameters();
+    for param in &params {
+        writeln!(&mut code, "input float[64] {};", param.name).unwrap();
+    }
+    if !params.is_empty() {
+        writeln!(&mut code).unwrap();
+    }
+
+    // Translate instructions
+    for gate in &circuit.instructions {
+        let line = translate_gate(gate, 0, circuit)?;
+        writeln!(&mut code, "{}", line).map_err(|e| e.to_string())?;
+    }
+
+    Ok(code)
 }
 
 /// The gates of `stdgates.inc`.
@@ -591,7 +595,7 @@ mod tests {
             d.add_register("data", 1);
             d.if_true(bit, c.clone());
             for (what, qc) in [("register", a), ("bits", b), ("parameter", c), ("if", d)] {
-                let e = OpenQasm3Generator.generate(&qc).unwrap_err();
+                let e = OpenQasm3Generator.generate(&qc).unwrap_err().to_string();
                 assert!(
                     e.contains("name") || e.contains("reserved"),
                     "{what} {name:?}: {e}"
@@ -611,6 +615,7 @@ mod tests {
             OpenQasm3Generator
                 .generate(&qc)
                 .unwrap_err()
+                .to_string()
                 .contains("twice")
         );
         let mut qc = QuantumCircuit::new();
@@ -620,6 +625,7 @@ mod tests {
             OpenQasm3Generator
                 .generate(&qc)
                 .unwrap_err()
+                .to_string()
                 .contains("twice")
         );
     }
@@ -631,5 +637,23 @@ mod tests {
         qc.add_register("q", 1);
         qc.x(5);
         assert!(OpenQasm3Generator.generate(&qc).is_err());
+    }
+
+    #[test]
+    fn invalid_circuits_are_errors_of_the_circuit() {
+        type Build<'a> = &'a dyn Fn(&mut QuantumCircuit);
+        let builds: [Build; 4] = [
+            &|qc| qc.cx(1, 1),
+            &|qc| qc.rx(0, f64::INFINITY),
+            &|qc| qc.bit_flip(0, 2.0),
+            &|qc| qc.controlled(&[0], Gate::Reset(rusq_core::VirtualQubit(1))),
+        ];
+        for build in builds {
+            let mut qc = QuantumCircuit::new();
+            qc.add_register("q", 2);
+            build(&mut qc);
+            let error = OpenQasm3Generator.generate(&qc).unwrap_err();
+            assert_eq!(error.to_string(), qc.validate().unwrap_err().to_string());
+        }
     }
 }

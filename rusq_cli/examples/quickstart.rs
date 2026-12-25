@@ -17,7 +17,7 @@ fn main() {
 
     println!("{}", qc.draw());
 
-    let result = StatevectorSimulator.run(&qc, 1000);
+    let result = StatevectorSimulator.run(&qc, 1000).unwrap();
     let mut counts: Vec<_> = result.counts.iter().collect();
     counts.sort();
     println!("{counts:?}");

@@ -87,6 +87,14 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   that would expand to huge circuits are refused.
 
 ### Changed
+- **Breaking:** what cannot be run is an error (`RusqError`) and no longer a panic:
+  `StatevectorSimulator::run` and `run_statevector`, `DensityMatrixSimulator::simulate`,
+  `DensityMatrix::zero_state`, `TranspilerPass::run` and `PassManager::run` return `Result`.
+  `LocalSimulatorProvider` passes these errors on (`ProviderError::Circuit`, which replaces
+  `Compilation`). `QuantumBackend::generate` returns `RusqError` instead of `String`.
+- The simulators refuse circuits that need more than 4 GiB (`RUSQ_MAX_MEMORY_GIB`), as the
+  QEC layer does. Before, 40 qubits ended the process.
+- Grover's search works for any number of qubits (was 1 to 3).
 - **Breaking:** `Gate` and `ParameterExpr` have new variants, and the simulators' gate
   kernels are one now: the density-matrix simulator is 2-5x faster on most single-qubit
   gates, the statevector simulator about as fast as before (Hadamard gates 2.6x faster,
@@ -99,6 +107,7 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   bit-identical results.
 
 ### Fixed
+- `qft` and `inverse_qft` overflowed from 65 qubits on, `optimal_iterations` from 64.
 - OpenQASM export wrote angles with 10 decimals; they are now exact.
 - OpenQASM export accepted registers and parameters with the name of a gate (`p`, `sx`,
   `cu`, …), which gives an invalid program. This is now an error.

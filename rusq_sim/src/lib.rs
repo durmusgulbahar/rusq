@@ -6,8 +6,10 @@ use ndarray::Array1;
 use num_complex::Complex64;
 use rand::Rng;
 use rayon::prelude::*;
-use rusq_core::{Gate, QuantumCircuit, VirtualQubit};
+use rusq_core::limits::{check_memory, max_memory};
+use rusq_core::{Gate, QuantumCircuit, RusqError, VirtualQubit};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 // ─── SimulationResult ─────────────────────────────────────────────────────
 
@@ -15,6 +17,7 @@ use std::collections::HashMap;
 ///
 /// Bit strings are ordered left-to-right matching the classical register:
 /// `bit[0]` is the leftmost character.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SimulationResult {
     pub counts: HashMap<String, usize>,
     pub shots: usize,
@@ -49,16 +52,41 @@ impl SimulationResult {
     }
 }
 
-/// Panic with a readable message if the circuit is malformed.
-pub(crate) fn assert_valid(circuit: &QuantumCircuit) {
-    if let Err(e) = circuit.validate() {
-        panic!("invalid circuit: {e}");
+/// What both simulators need of a circuit: no mistakes and no free parameters.
+pub(crate) fn check_circuit(circuit: &QuantumCircuit) -> Result<(), RusqError> {
+    circuit.validate()?;
+    match circuit.parameters().into_iter().next() {
+        Some(p) => Err(RusqError::UnboundParameter(p.name)),
+        None => Ok(()),
     }
 }
 
-/// Applies a unitary gate of a valid circuit.
+/// Bytes of 2^n complex numbers. (More than any limit from 100 on, without overflow.)
+pub(crate) fn bytes_of_amplitudes(n: usize) -> u128 {
+    16 << n.min(100)
+}
+
+/// Fails if the counts of a run could take too much memory: a bit string for each outcome.
+fn check_counts(circuit: &QuantumCircuit, shots: usize) -> Result<(), RusqError> {
+    fn measurements(gates: &[Gate]) -> u32 {
+        let of = |g: &Gate| match g {
+            Gate::Measure(..) => 1,
+            Gate::If { then_branch, .. } => measurements(then_branch),
+            _ => 0,
+        };
+        gates.iter().map(of).sum()
+    }
+    let outcomes = 1_usize.checked_shl(measurements(&circuit.instructions));
+    let outcomes = outcomes.unwrap_or(usize::MAX).min(shots);
+    // Every thread has a register of its own while it runs.
+    let strings = outcomes.max(rayon::current_num_threads()) as u128;
+    let bytes = strings.saturating_mul(circuit.num_bits as u128 + 64);
+    check_memory(bytes, "the classical bits of all outcomes").map_err(RusqError::TooLarge)
+}
+
+/// Applies a unitary gate of a circuit that `check_circuit` accepts.
 fn apply_unitary(state: &mut Array1<Complex64>, gate: &Gate) {
-    let u = gate.unitary().unwrap_or_else(|e| panic!("{e}"));
+    let u = gate.unitary().expect("a checked circuit");
     let amps = state.as_slice_mut().expect("contiguous");
     kernel::apply(amps, kernel::mask(&u.controls), &u.targets, &u.matrix);
 }
@@ -74,32 +102,57 @@ impl StatevectorSimulator {
     /// (including noise and mid-circuit measurements) with its own thread-local RNG,
     /// then records the classical register state as a bit string.
     ///
-    /// Shots are distributed across all available CPU cores via Rayon.
-    pub fn run(&self, circuit: &QuantumCircuit, shots: usize) -> SimulationResult {
-        assert_valid(circuit);
-        if let Some(result) = self.run_sampled(circuit, shots) {
-            return result;
+    /// Shots are distributed across all available CPU cores via Rayon, or fewer if there
+    /// is not enough memory for a state on each.
+    ///
+    /// An error if the circuit is invalid, has free parameters, or needs more memory than
+    /// [`max_memory`]: 16 bytes for each of the 2^n amplitudes, 24 if all measurements come
+    /// last.
+    pub fn run(
+        &self,
+        circuit: &QuantumCircuit,
+        shots: usize,
+    ) -> Result<SimulationResult, RusqError> {
+        check_circuit(circuit)?;
+        check_counts(circuit, shots)?;
+        if let Some(result) = self.run_sampled(circuit, shots)? {
+            return Ok(result);
         }
-        // Each Rayon thread folds into a local HashMap, then we merge all maps.
-        let counts: HashMap<String, usize> = (0..shots)
+        let bytes = bytes_of_amplitudes(circuit.num_qubits);
+        check_memory(bytes, "the state").map_err(RusqError::TooLarge)?;
+        let states = (max_memory() as u128 / bytes) as usize;
+        let threads = rayon::current_num_threads().min(states).min(shots);
+        // Threads take a few shots at a time, so that none has to wait at the end.
+        let block = (shots / (64 * threads.max(1))).max(1);
+        let shots_begun = AtomicUsize::new(0);
+        // Each thread counts its own shots, then we merge all maps.
+        let counts: HashMap<String, usize> = (0..threads)
             .into_par_iter()
-            .fold(HashMap::new, |mut local_counts, _| {
-                let size = 1 << circuit.num_qubits;
-                let mut state = Array1::<Complex64>::zeros(size);
-                state[0] = Complex64::new(1.0, 0.0);
+            .map(|_| {
+                let mut local_counts = HashMap::new();
+                let mut state = Array1::<Complex64>::zeros(1 << circuit.num_qubits);
                 let mut classical_store = vec![0u8; circuit.num_bits];
-                // thread_rng() is thread-local — safe and fast with Rayon
                 let mut rng = rand::thread_rng();
-
-                self.execute_instructions(
-                    &circuit.instructions,
-                    &mut state,
-                    &mut classical_store,
-                    &mut rng,
-                );
-
-                let bitstring: String = classical_store.iter().map(|b| b.to_string()).collect();
-                *local_counts.entry(bitstring).or_insert(0) += 1;
+                loop {
+                    let begin = shots_begun.fetch_add(block, Ordering::Relaxed);
+                    if begin >= shots {
+                        break;
+                    }
+                    for _ in begin..shots.min(begin + block) {
+                        state.fill(Complex64::ZERO);
+                        state[0] = Complex64::ONE;
+                        classical_store.fill(0);
+                        self.execute_instructions(
+                            &circuit.instructions,
+                            &mut state,
+                            &mut classical_store,
+                            &mut rng,
+                        );
+                        let bitstring: String =
+                            classical_store.iter().map(|b| b.to_string()).collect();
+                        *local_counts.entry(bitstring).or_insert(0) += 1;
+                    }
+                }
                 local_counts
             })
             .reduce(HashMap::new, |mut a, b| {
@@ -109,11 +162,11 @@ impl StatevectorSimulator {
                 a
             });
 
-        SimulationResult {
+        Ok(SimulationResult {
             counts,
             shots,
             num_bits: circuit.num_bits,
-        }
+        })
     }
 
     /// Fast path for circuits whose only measurements come at the very end and
@@ -121,7 +174,11 @@ impl StatevectorSimulator {
     /// draw every shot from its probability distribution.
     ///
     /// Returns `None` when the circuit does not qualify.
-    fn run_sampled(&self, circuit: &QuantumCircuit, shots: usize) -> Option<SimulationResult> {
+    fn run_sampled(
+        &self,
+        circuit: &QuantumCircuit,
+        shots: usize,
+    ) -> Result<Option<SimulationResult>, RusqError> {
         let first_measure = circuit
             .instructions
             .iter()
@@ -129,28 +186,22 @@ impl StatevectorSimulator {
             .unwrap_or(circuit.instructions.len());
         let (body, tail) = circuit.instructions.split_at(first_measure);
 
-        let body_is_unitary = body.iter().all(|g| {
-            !matches!(
-                g,
-                Gate::Reset(_)
-                    | Gate::If { .. }
-                    | Gate::DepolarizingNoise(..)
-                    | Gate::AmplitudeDamping(..)
-                    | Gate::PhaseDamping(..)
-                    | Gate::BitFlip(..)
-                    | Gate::PhaseFlip(..)
-            )
-        });
+        let body_is_unitary = body
+            .iter()
+            .all(|g| !matches!(g, Gate::Reset(_) | Gate::If { .. }) && !g.is_noise());
         let tail_is_measurements = tail
             .iter()
             .all(|g| matches!(g, Gate::Measure(..) | Gate::Barrier(_)));
         if !body_is_unitary || !tail_is_measurements {
-            return None;
+            return Ok(None);
         }
 
+        // The state, and half as much for the distribution.
+        let bytes = bytes_of_amplitudes(circuit.num_qubits) / 2 * 3;
+        check_memory(bytes, "the state and its distribution").map_err(RusqError::TooLarge)?;
         let mut unitary = circuit.clone();
         unitary.instructions = body.to_vec();
-        let state = self.run_statevector(&unitary);
+        let state = self.run_statevector(&unitary)?;
 
         // Cumulative distribution over basis states
         let mut cumulative = Vec::with_capacity(state.len());
@@ -188,19 +239,28 @@ impl StatevectorSimulator {
                 a
             });
 
-        Some(SimulationResult {
+        Ok(Some(SimulationResult {
             counts,
             shots,
             num_bits: circuit.num_bits,
-        })
+        }))
     }
 
     /// Run the circuit once and return the raw statevector without shot sampling.
     ///
     /// Useful for inspecting amplitudes directly in noise-free circuits.
     /// Index ordering: qubit 0 is the least-significant bit.
-    pub fn run_statevector(&self, circuit: &QuantumCircuit) -> Array1<Complex64> {
-        assert_valid(circuit);
+    ///
+    /// An error if the circuit is invalid, has free parameters, or if its 2^n amplitudes of
+    /// 16 bytes need more memory than [`max_memory`].
+    pub fn run_statevector(
+        &self,
+        circuit: &QuantumCircuit,
+    ) -> Result<Array1<Complex64>, RusqError> {
+        check_circuit(circuit)?;
+        check_counts(circuit, 1)?;
+        let bytes = bytes_of_amplitudes(circuit.num_qubits);
+        check_memory(bytes, "the state").map_err(RusqError::TooLarge)?;
         let size = 1 << circuit.num_qubits;
         let mut state = Array1::<Complex64>::zeros(size);
         state[0] = Complex64::new(1.0, 0.0);
@@ -215,7 +275,7 @@ impl StatevectorSimulator {
             &mut rng,
         );
 
-        state
+        Ok(state)
     }
 
     // ── Recursive instruction executor ──────────────────────────────────
@@ -440,7 +500,7 @@ mod tests {
         qc.add_register("q", 1);
         qc.x(0);
         let sim = StatevectorSimulator;
-        let state = sim.run_statevector(&qc);
+        let state = sim.run_statevector(&qc).unwrap();
         assert!(approx_eq(state[0].norm_sqr(), 0.0), "|0> should be 0");
         assert!(approx_eq(state[1].norm_sqr(), 1.0), "|1> should be 1");
     }
@@ -451,7 +511,7 @@ mod tests {
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 1);
         qc.h(0);
-        let state = StatevectorSimulator.run_statevector(&qc);
+        let state = StatevectorSimulator.run_statevector(&qc).unwrap();
         let expected = 0.5; // |amplitude|² = 0.5
         assert!(approx_eq(state[0].norm_sqr(), expected));
         assert!(approx_eq(state[1].norm_sqr(), expected));
@@ -464,7 +524,7 @@ mod tests {
         let q = qc.add_register("q", 2);
         qc.h(q);
         qc.cx(q, q + 1);
-        let state = StatevectorSimulator.run_statevector(&qc);
+        let state = StatevectorSimulator.run_statevector(&qc).unwrap();
         // |00⟩ = index 0, |11⟩ = index 3; |01⟩ = 1, |10⟩ = 2 should be 0
         assert!(approx_eq(state[0].norm_sqr(), 0.5));
         assert!(approx_eq(state[3].norm_sqr(), 0.5));
@@ -479,7 +539,7 @@ mod tests {
         qc.add_register("q", 1);
         qc.x(0); // |0⟩ → |1⟩
         qc.z(0); // |1⟩ → -|1⟩
-        let state = StatevectorSimulator.run_statevector(&qc);
+        let state = StatevectorSimulator.run_statevector(&qc).unwrap();
         assert!(approx_eq(state[1].re, -1.0));
         assert!(approx_eq(state[1].im, 0.0));
     }
@@ -491,7 +551,7 @@ mod tests {
         qc.add_register("q", 1);
         qc.x(0);
         qc.x(0);
-        let state = StatevectorSimulator.run_statevector(&qc);
+        let state = StatevectorSimulator.run_statevector(&qc).unwrap();
         assert!(approx_eq(state[0].norm_sqr(), 1.0));
         assert!(approx_eq(state[1].norm_sqr(), 0.0));
     }
@@ -503,7 +563,7 @@ mod tests {
         qc.add_register("q", 1);
         qc.x(0); // |0⟩ → |1⟩
         qc.reset(0); // |1⟩ → |0⟩
-        let state = StatevectorSimulator.run_statevector(&qc);
+        let state = StatevectorSimulator.run_statevector(&qc).unwrap();
         assert!(approx_eq(state[0].norm_sqr(), 1.0));
         assert!(approx_eq(state[1].norm_sqr(), 0.0));
     }
@@ -516,7 +576,7 @@ mod tests {
         let c = qc.add_classical_register("c", 1);
         qc.h(0);
         qc.measure(q, c);
-        let state = StatevectorSimulator.run_statevector(&qc);
+        let state = StatevectorSimulator.run_statevector(&qc).unwrap();
         let total_prob: f64 = state.iter().map(|a| a.norm_sqr()).sum();
         assert!(approx_eq(total_prob, 1.0), "norm = {}", total_prob);
     }
@@ -529,7 +589,7 @@ mod tests {
         qc.x(0); // put in |1⟩ so phase gates have visible effect
         qc.s(0);
         qc.sdg(0);
-        let state = StatevectorSimulator.run_statevector(&qc);
+        let state = StatevectorSimulator.run_statevector(&qc).unwrap();
         assert!(approx_eq(state[1].norm_sqr(), 1.0));
     }
 
@@ -543,7 +603,7 @@ mod tests {
         qc.cx(q, q + 1);
         qc.measure(q, c);
         qc.measure(q + 1, c + 1);
-        let result = StatevectorSimulator.run(&qc, 2000);
+        let result = StatevectorSimulator.run(&qc, 2000).unwrap();
         // Only "00" and "11" should appear
         assert!(result.counts.get("01").copied().unwrap_or(0) == 0);
         assert!(result.counts.get("10").copied().unwrap_or(0) == 0);
@@ -565,7 +625,7 @@ mod tests {
         qc.add_register("q", 2);
         qc.x(0); // control = qubit 0
         qc.cx(0, 1);
-        let state = StatevectorSimulator.run_statevector(&qc);
+        let state = StatevectorSimulator.run_statevector(&qc).unwrap();
         // qubit 0 = 1 (bit 0), qubit 1 = 1 (bit 1) → index = 0b11 = 3
         assert!(approx_eq(state[3].norm_sqr(), 1.0));
     }
@@ -578,7 +638,7 @@ mod tests {
         qc.x(0);
         qc.x(1);
         qc.ccx(0, 1, 2);
-        let state = StatevectorSimulator.run_statevector(&qc);
+        let state = StatevectorSimulator.run_statevector(&qc).unwrap();
         // qubit 0=1, 1=1, 2=1 → index = 0b111 = 7
         assert!(approx_eq(state[7].norm_sqr(), 1.0));
     }

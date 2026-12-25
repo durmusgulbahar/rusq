@@ -4,7 +4,7 @@ pub mod local;
 pub use ibm::IbmQuantumProvider;
 pub use local::LocalSimulatorProvider;
 
-use rusq_core::QuantumCircuit;
+use rusq_core::{QuantumCircuit, RusqError};
 use rusq_sim::SimulationResult;
 use std::collections::HashMap;
 
@@ -24,8 +24,8 @@ pub enum ProviderError {
     #[error("Job failed on backend: {0}")]
     JobFailed(String),
 
-    #[error("Circuit compilation error: {0}")]
-    Compilation(String),
+    #[error("Circuit error: {0}")]
+    Circuit(#[from] RusqError),
 
     #[error("JSON parse error: {0}")]
     Json(#[from] serde_json::Error),

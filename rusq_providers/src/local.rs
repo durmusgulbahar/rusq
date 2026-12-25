@@ -72,8 +72,8 @@ impl Default for LocalSimulatorProvider {
 impl QuantumProvider for LocalSimulatorProvider {
     /// Execute the circuit immediately and cache the result.
     fn submit(&self, circuit: &QuantumCircuit, shots: usize) -> Result<JobId, ProviderError> {
+        let result = self.sim.run(circuit, shots)?;
         let id = self.fresh_id();
-        let result = self.sim.run(circuit, shots);
         let mut jobs = self.jobs.lock().unwrap();
         jobs.insert(
             id.clone(),
@@ -135,6 +135,19 @@ mod tests {
         assert_eq!(result.counts.get("10").copied().unwrap_or(0), 0);
         assert!(result.counts.get("00").copied().unwrap_or(0) > 0);
         assert!(result.counts.get("11").copied().unwrap_or(0) > 0);
+    }
+
+    #[test]
+    fn test_local_invalid_circuit_is_an_error() {
+        let provider = LocalSimulatorProvider::new();
+        let mut qc = bell_circuit();
+        qc.cx(0, 5);
+        let error = provider.submit(&qc, 10).unwrap_err();
+        assert!(matches!(error, ProviderError::Circuit(_)), "{error}");
+        let wanted = "Circuit error: Qubit index 5 out of bounds (circuit has 2 qubits)";
+        assert_eq!(error.to_string(), wanted);
+        // The provider still works.
+        assert_eq!(provider.run(&bell_circuit(), 10).unwrap().shots, 10);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use rusq_core::{Gate, ParameterExpr, QuantumCircuit, Register, VirtualQubit};
+use rusq_core::{Gate, ParameterExpr, QuantumCircuit, Register, RusqError, VirtualQubit};
 use std::collections::{HashSet, VecDeque};
 use std::convert::Infallible;
 
@@ -20,6 +20,8 @@ impl CouplingMap {
         }
     }
 
+    /// # Panics
+    /// If the device does not have one of the qubits.
     pub fn add_edge(&mut self, a: usize, b: usize) {
         assert!(
             a < self.num_qubits && b < self.num_qubits,
@@ -139,7 +141,7 @@ impl CouplingMap {
 /// A single compilation step that transforms a `QuantumCircuit`.
 pub trait TranspilerPass {
     fn name(&self) -> &str;
-    fn run(&self, circuit: QuantumCircuit) -> QuantumCircuit;
+    fn run(&self, circuit: QuantumCircuit) -> Result<QuantumCircuit, RusqError>;
 }
 
 // ─── PassManager ─────────────────────────────────────────────────────────
@@ -159,9 +161,22 @@ impl PassManager {
         self.passes.push(Box::new(pass));
     }
 
-    /// Apply all passes in order and return the final circuit.
-    pub fn run(&self, circuit: QuantumCircuit) -> QuantumCircuit {
-        self.passes.iter().fold(circuit, |qc, pass| pass.run(qc))
+    /// Apply all passes in order and return the final circuit, or the first error.
+    pub fn run(&self, circuit: QuantumCircuit) -> Result<QuantumCircuit, RusqError> {
+        self.passes
+            .iter()
+            .try_fold(circuit, |qc, pass| pass.run(qc))
+    }
+}
+
+/// Fails if the circuit has more qubits than the device.
+fn check_size(circuit: &QuantumCircuit, device: &CouplingMap) -> Result<(), RusqError> {
+    match circuit.num_qubits > device.num_qubits {
+        true => Err(RusqError::TooManyQubits(
+            circuit.num_qubits,
+            device.num_qubits,
+        )),
+        false => Ok(()),
     }
 }
 
@@ -178,15 +193,10 @@ impl TranspilerPass for TrivialLayout {
         "TrivialLayout"
     }
 
-    fn run(&self, circuit: QuantumCircuit) -> QuantumCircuit {
-        assert!(
-            circuit.num_qubits <= self.coupling_map.num_qubits,
-            "TrivialLayout: circuit needs {} qubits, coupling map only has {}",
-            circuit.num_qubits,
-            self.coupling_map.num_qubits,
-        );
+    fn run(&self, circuit: QuantumCircuit) -> Result<QuantumCircuit, RusqError> {
+        check_size(&circuit, &self.coupling_map)?;
         // Identity mapping — no transformation needed
-        circuit
+        Ok(circuit)
     }
 }
 
@@ -215,17 +225,10 @@ impl TranspilerPass for BasicSwapRouter {
         "BasicSwapRouter"
     }
 
-    fn run(&self, circuit: QuantumCircuit) -> QuantumCircuit {
-        if let Err(e) = circuit.validate() {
-            panic!("BasicSwapRouter: invalid circuit: {e}");
-        }
+    fn run(&self, circuit: QuantumCircuit) -> Result<QuantumCircuit, RusqError> {
+        circuit.validate()?;
+        check_size(&circuit, &self.coupling_map)?;
         let n = self.coupling_map.num_qubits;
-        assert!(
-            circuit.num_qubits <= n,
-            "BasicSwapRouter: circuit needs {} qubits, coupling map only has {}",
-            circuit.num_qubits,
-            n
-        );
 
         let mut layout = Layout {
             v_to_p: (0..n).collect(),
@@ -233,7 +236,7 @@ impl TranspilerPass for BasicSwapRouter {
         };
         let mut routed = Vec::new();
         for gate in &circuit.instructions {
-            self.route_gate(gate, &mut layout, &mut routed);
+            self.route_gate(gate, &mut layout, &mut routed)?;
         }
 
         let mut result = circuit;
@@ -244,7 +247,7 @@ impl TranspilerPass for BasicSwapRouter {
             size: n,
             offset: 0,
         }];
-        result
+        Ok(result)
     }
 }
 
@@ -272,7 +275,7 @@ impl BasicSwapRouter {
         gate: &Gate,
         layout: &mut Layout,
         out: &mut Vec<Gate>,
-    ) -> Vec<(usize, usize)> {
+    ) -> Result<Vec<(usize, usize)>, RusqError> {
         match gate {
             Gate::If {
                 condition,
@@ -281,7 +284,7 @@ impl BasicSwapRouter {
                 let mut body = Vec::new();
                 let mut inserted = Vec::new();
                 for g in then_branch {
-                    inserted.extend(self.route_gate(g, layout, &mut body));
+                    inserted.extend(self.route_gate(g, layout, &mut body)?);
                 }
                 // Undo the body's routing SWAPs so both branches end in the same layout
                 for &(a, b) in inserted.iter().rev() {
@@ -292,18 +295,18 @@ impl BasicSwapRouter {
                     condition: *condition,
                     then_branch: body,
                 });
-                Vec::new()
+                Ok(Vec::new())
             }
             _ => {
                 let swaps = match gate.qubits().as_slice() {
-                    &[a, b] if gate.is_unitary() => self.make_adjacent(a, b, layout, out),
+                    &[a, b] if gate.is_unitary() => self.make_adjacent(a, b, layout, out)?,
                     _ => Vec::new(),
                 };
                 let to_physical = |q: VirtualQubit| VirtualQubit(layout.v_to_p[q.0]);
                 let same = |e: &ParameterExpr| Ok::<_, Infallible>(e.clone());
                 let Ok(gate) = gate.map(&to_physical, &same);
                 out.push(gate);
-                swaps
+                Ok(swaps)
             }
         }
     }
@@ -315,15 +318,13 @@ impl BasicSwapRouter {
         vb: usize,
         layout: &mut Layout,
         out: &mut Vec<Gate>,
-    ) -> Vec<(usize, usize)> {
+    ) -> Result<Vec<(usize, usize)>, RusqError> {
         let (pa, pb) = (layout.v_to_p[va], layout.v_to_p[vb]);
         if self.coupling_map.is_connected(pa, pb) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let path = self
-            .coupling_map
-            .shortest_path(pa, pb)
-            .expect("BasicSwapRouter: no path between qubits — coupling map must be connected");
+        let path = self.coupling_map.shortest_path(pa, pb);
+        let path = path.ok_or(RusqError::NotConnected(pa, pb))?;
 
         // path = [pa, …, pb]; walk pa forward until it is one hop from pb
         let mut swaps = Vec::new();
@@ -333,7 +334,7 @@ impl BasicSwapRouter {
             layout.swap_physical(cur, nxt);
             swaps.push((cur, nxt));
         }
-        swaps
+        Ok(swaps)
     }
 }
 
@@ -347,9 +348,9 @@ impl TranspilerPass for OptimizationPass {
         "OptimizationPass"
     }
 
-    fn run(&self, mut circuit: QuantumCircuit) -> QuantumCircuit {
+    fn run(&self, mut circuit: QuantumCircuit) -> Result<QuantumCircuit, RusqError> {
         rusq_core::optimization::CircuitOptimizer::optimize(&mut circuit);
-        circuit
+        Ok(circuit)
     }
 }
 
@@ -442,19 +443,18 @@ mod tests {
         qc.h(0);
         qc.cx(0, 1);
 
-        let out = pass.run(qc.clone());
+        let out = pass.run(qc.clone()).unwrap();
         assert_eq!(out.instructions.len(), qc.instructions.len());
     }
 
     #[test]
-    #[should_panic]
     fn test_trivial_layout_too_many_qubits() {
         let cm = CouplingMap::linear(2);
         let pass = TrivialLayout { coupling_map: cm };
 
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 5); // more than 2 physical qubits
-        pass.run(qc);
+        assert!(matches!(pass.run(qc), Err(RusqError::TooManyQubits(5, 2))));
     }
 
     // ── BasicSwapRouter ──────────────────────────────────────────────────
@@ -469,7 +469,7 @@ mod tests {
         qc.add_register("q", 3);
         qc.cx(0, 1);
 
-        let out = router.run(qc);
+        let out = router.run(qc).unwrap();
         assert_eq!(out.instructions.len(), 1);
         assert!(matches!(out.instructions[0], Gate::CX(_, _)));
     }
@@ -484,7 +484,7 @@ mod tests {
         qc.add_register("q", 4);
         qc.cx(0, 3);
 
-        let out = router.run(qc);
+        let out = router.run(qc).unwrap();
         // Expect 2 SWAPs + 1 CX = 3 gates
         assert_eq!(out.instructions.len(), 3);
         let swap_count = out
@@ -507,7 +507,7 @@ mod tests {
         qc.cx(0, 2); // non-adjacent on 0—1—2 → inserts SWAP(0,1), then CX(1,2)
         qc.h(0); // virtual qubit 0 is now at physical 1
 
-        let out = router.run(qc);
+        let out = router.run(qc).unwrap();
         // SWAP(0,1) + CX(1,2) + H(1)  [virtual 0 moved to physical 1]
         assert_eq!(out.instructions.len(), 3);
         assert!(matches!(&out.instructions[2], Gate::H(q) if q.0 == 1));
@@ -523,7 +523,7 @@ mod tests {
         qc.h(0);
         qc.h(0); // H·H = I
 
-        let out = pass.run(qc);
+        let out = pass.run(qc).unwrap();
         assert!(out.instructions.is_empty());
     }
 
@@ -542,7 +542,7 @@ mod tests {
         qc.x(0);
         qc.x(0); // X·X cancels
 
-        let out = pm.run(qc);
+        let out = pm.run(qc).unwrap();
         assert!(out.instructions.is_empty());
     }
 
@@ -563,7 +563,7 @@ mod tests {
         qc.h(0);
         qc.cx(0, 1);
 
-        let out = pm.run(qc);
+        let out = pm.run(qc).unwrap();
         // H and CX are adjacent → no SWAPs; H·H cancellation doesn't apply here
         assert_eq!(out.instructions.len(), 2);
     }
@@ -593,7 +593,8 @@ mod tests {
         let mut routed = BasicSwapRouter {
             coupling_map: CouplingMap::linear(4),
         }
-        .run(qc.clone());
+        .run(qc.clone())
+        .unwrap();
         let two = |g: &&Gate| g.qubits().len() == 2;
         for g in routed.instructions.iter().filter(two) {
             let on = g.qubits();
@@ -604,8 +605,8 @@ mod tests {
         let swaps: Vec<Gate> = swaps.filter(|g| g.name() == "swap").cloned().collect();
         assert!(!swaps.is_empty());
         routed.instructions.extend(swaps.into_iter().rev());
-        let a = StatevectorSimulator.run_statevector(&qc);
-        let b = StatevectorSimulator.run_statevector(&routed);
+        let a = StatevectorSimulator.run_statevector(&qc).unwrap();
+        let b = StatevectorSimulator.run_statevector(&routed).unwrap();
         assert!(a.iter().zip(&b).all(|(a, b)| (a - b).norm() < 1e-12));
     }
 
@@ -620,7 +621,8 @@ mod tests {
         let routed = BasicSwapRouter {
             coupling_map: CouplingMap::linear(3),
         }
-        .run(qc);
+        .run(qc)
+        .unwrap();
         let names: Vec<String> = routed.instructions.iter().map(|g| g.name()).collect();
         assert_eq!(names, ["barrier", "swap", "rzz", "cswap"]);
         assert_eq!(routed.parameters(), [theta]);

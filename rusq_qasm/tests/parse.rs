@@ -2,7 +2,9 @@
 //! the reader refuses.
 
 use num_complex::Complex64;
-use rusq_core::{Gate, IntoParamExpr, Parameter, QuantumCircuit, VirtualBit, VirtualQubit};
+use rusq_core::{
+    Gate, IntoParamExpr, Parameter, QuantumCircuit, RusqError, VirtualBit, VirtualQubit,
+};
 use rusq_qasm::{OpenQasm3Generator, QuantumBackend, parse};
 use rusq_sim::StatevectorSimulator;
 use serde::Deserialize;
@@ -18,12 +20,13 @@ fn read(body: &str) -> QuantumCircuit {
 fn refusal(body: &str) -> String {
     match parse(&format!("{HEADER}{body}")) {
         Ok(c) => panic!("accepted: {body}\n{:?}", c.instructions),
-        Err(e) => e,
+        Err(RusqError::OpenQasm(e)) => e,
+        Err(e) => panic!("{e}"),
     }
 }
 
 fn state(c: &QuantumCircuit) -> Vec<Complex64> {
-    StatevectorSimulator.run_statevector(c).to_vec()
+    StatevectorSimulator.run_statevector(c).unwrap().to_vec()
 }
 
 /// Largest difference between two states, also in their phase.
@@ -678,22 +681,22 @@ fn errors_name_the_line_and_the_reason() {
     for (body, wanted) in cases {
         assert_eq!(refusal(body), wanted, "{body}");
     }
-    let whole = |program: &str| parse(program).unwrap_err();
+    let whole = |program: &str| parse(program).unwrap_err().to_string();
     assert_eq!(
         whole("OPENQASM 4.0;"),
-        "line 1: OpenQASM 4 is not supported, only 2 and 3"
+        "OpenQASM: line 1: OpenQASM 4 is not supported, only 2 and 3"
     );
     assert_eq!(
         whole("OPENQASM 3; qubit q; x q;"),
-        "line 1: there is no gate 'x' without including stdgates.inc or qelib1.inc"
+        "OpenQASM: line 1: there is no gate 'x' without including stdgates.inc or qelib1.inc"
     );
     assert_eq!(
         whole("OPENQASM 2.0; qreg q[2]; ctrl @ CX q[0], q[1];"),
-        "line 1: 'ctrl' needs OpenQASM 3"
+        "OpenQASM: line 1: 'ctrl' needs OpenQASM 3"
     );
     assert_eq!(
         whole("qubit q; OPENQASM 3;"),
-        "line 1: the version must come first"
+        "OpenQASM: line 1: the version must come first"
     );
 }
 

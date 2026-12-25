@@ -23,7 +23,7 @@ fn sv_distribution(qc: &QuantumCircuit) -> Vec<f64> {
     let n = qc.num_qubits;
     let mut measured = qc.clone();
     measured.measure_all();
-    let result = StatevectorSimulator.run(&measured, SHOTS);
+    let result = StatevectorSimulator.run(&measured, SHOTS).unwrap();
     let mut probs = vec![0.0; 1 << n];
     for (bits, count) in &result.counts {
         let tail = &bits[bits.len() - n..];
@@ -47,7 +47,7 @@ fn assert_close(sv: &[f64], dm: &[f64], label: &str) {
 }
 
 fn cross_check(qc: &QuantumCircuit, label: &str) {
-    let dm = DensityMatrixSimulator.simulate(qc);
+    let dm = DensityMatrixSimulator.simulate(qc).unwrap();
     let trace: f64 = dm.probabilities().iter().sum();
     assert!((trace - 1.0).abs() < 1e-9, "{label}: trace = {trace}");
     assert_close(&sv_distribution(qc), &dm.probabilities(), label);
@@ -84,7 +84,10 @@ fn dm_reset_keeps_trace_and_gives_zero() {
     let mut qc = circuit(1);
     qc.h(0);
     qc.reset(0);
-    let p = DensityMatrixSimulator.simulate(&qc).probabilities();
+    let p = DensityMatrixSimulator
+        .simulate(&qc)
+        .unwrap()
+        .probabilities();
     assert!((p[0] - 1.0).abs() < 1e-12 && p[1].abs() < 1e-12, "{p:?}");
 }
 
@@ -94,7 +97,7 @@ fn dm_reset_of_entangled_qubit_leaves_partner_mixed() {
     qc.h(0);
     qc.cx(0, 1);
     qc.reset(0);
-    let dm = DensityMatrixSimulator.simulate(&qc);
+    let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
     let p = dm.probabilities();
     assert!(
         (p[0b00] - 0.5).abs() < 1e-12 && (p[0b10] - 0.5).abs() < 1e-12,
@@ -130,7 +133,7 @@ fn dm_measurement_of_bell_state_is_a_mixture() {
     qc.h(0);
     qc.cx(0, 1);
     qc.measure(0, 0);
-    let dm = DensityMatrixSimulator.simulate(&qc);
+    let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
     let p = dm.probabilities();
     assert!(
         (p[0b00] - 0.5).abs() < 1e-12 && (p[0b11] - 0.5).abs() < 1e-12,
@@ -150,7 +153,10 @@ fn dm_feed_forward_uses_the_measured_outcome() {
     let mut fix = QuantumCircuit::new();
     fix.x(0);
     qc.if_true(0, fix);
-    let p = DensityMatrixSimulator.simulate(&qc).probabilities();
+    let p = DensityMatrixSimulator
+        .simulate(&qc)
+        .unwrap()
+        .probabilities();
     assert!((p[0] - 1.0).abs() < 1e-12, "{p:?}");
 }
 
@@ -162,7 +168,7 @@ fn sv_rz_is_the_standard_rotation() {
     let theta: f64 = 0.7;
     let mut qc = circuit(1);
     qc.rz(0, theta);
-    let s = StatevectorSimulator.run_statevector(&qc);
+    let s = StatevectorSimulator.run_statevector(&qc).unwrap();
     let want = num_complex::Complex64::from_polar(1.0, -theta / 2.0);
     assert!((s[0] - want).norm() < 1e-12, "amp = {}", s[0]);
 }
@@ -293,8 +299,11 @@ fn terminal_measurement_fast_path_matches_exact_probabilities() {
     qc.measure(2, c);
     qc.measure(0, c + 1);
     qc.measure(1, c + 2);
-    let exact = DensityMatrixSimulator.simulate(&qc).probabilities();
-    let result = StatevectorSimulator.run(&qc, SHOTS);
+    let exact = DensityMatrixSimulator
+        .simulate(&qc)
+        .unwrap()
+        .probabilities();
+    let result = StatevectorSimulator.run(&qc, SHOTS).unwrap();
     for (idx, p) in exact.iter().enumerate() {
         let bit = |q: usize| if (idx >> q) & 1 == 1 { '1' } else { '0' };
         let key: String = [bit(2), bit(0), bit(1)].iter().collect();
@@ -310,33 +319,6 @@ fn same_qubit_measured_twice_gives_identical_bits() {
     qc.h(0);
     qc.measure(0, c);
     qc.measure(0, c + 1);
-    let result = StatevectorSimulator.run(&qc, 2_000);
+    let result = StatevectorSimulator.run(&qc, 2_000).unwrap();
     assert_eq!(result.probability("01") + result.probability("10"), 0.0);
-}
-
-// ─── Invalid circuits fail with a clear message ──────────────────────────
-
-#[test]
-#[should_panic(expected = "invalid circuit: Qubit index 3 out of bounds")]
-fn statevector_rejects_out_of_range_qubit() {
-    let mut qc = circuit(1);
-    qc.x(3);
-    StatevectorSimulator.run(&qc, 1);
-}
-
-#[test]
-#[should_panic(expected = "invalid circuit: Classical bit index 7 out of bounds")]
-fn statevector_rejects_missing_classical_bit() {
-    let mut qc = circuit(1);
-    qc.add_classical_register("c", 1);
-    qc.measure(0, 7);
-    StatevectorSimulator.run(&qc, 1);
-}
-
-#[test]
-#[should_panic(expected = "invalid circuit: Invalid noise probability 1.5")]
-fn density_matrix_rejects_bad_probability() {
-    let mut qc = circuit(1);
-    qc.depolarizing(0, 1.5);
-    DensityMatrixSimulator.simulate(&qc);
 }

@@ -972,6 +972,7 @@ name = "rusq_stab"
 version = "0.1.0"
 dependencies = [
  "rand",
+ "rusq_core",
  "serde",
  "serde_json",
 ]

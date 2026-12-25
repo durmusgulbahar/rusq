@@ -1,14 +1,16 @@
 //! Routing must preserve behaviour and respect the coupling map.
 
-use rusq_core::{Gate, QuantumCircuit};
+use rusq_core::{Gate, QuantumCircuit, RusqError};
 use rusq_sim::StatevectorSimulator;
-use rusq_transpile::{BasicSwapRouter, CouplingMap, TranspilerPass};
+use rusq_transpile::{BasicSwapRouter, CouplingMap, OptimizationPass, PassManager, TranspilerPass};
 
 const SHOTS: usize = 20_000;
 const TOL: f64 = 0.025;
 
 fn route(qc: &QuantumCircuit, cm: CouplingMap) -> QuantumCircuit {
-    BasicSwapRouter { coupling_map: cm }.run(qc.clone())
+    BasicSwapRouter { coupling_map: cm }
+        .run(qc.clone())
+        .unwrap()
 }
 
 /// Every multi-qubit gate (also inside `if` bodies) must act on connected qubits.
@@ -27,8 +29,8 @@ fn assert_respects(gates: &[Gate], cm: &CouplingMap) {
 /// Same measurement distribution before and after routing.
 fn assert_equivalent(qc: &QuantumCircuit, cm: CouplingMap) {
     let routed = route(qc, cm);
-    let a = StatevectorSimulator.run(qc, SHOTS);
-    let b = StatevectorSimulator.run(&routed, SHOTS);
+    let a = StatevectorSimulator.run(qc, SHOTS).unwrap();
+    let b = StatevectorSimulator.run(&routed, SHOTS).unwrap();
     for key in a.counts.keys().chain(b.counts.keys()) {
         let (pa, pb) = (a.probability(key), b.probability(key));
         assert!(
@@ -48,7 +50,13 @@ fn logical_swap_is_applied_once() {
     qc.measure(0, 0);
     qc.measure(1, 1);
     let routed = route(&qc, CouplingMap::fully_connected(2));
-    assert_eq!(StatevectorSimulator.run(&routed, 10).probability("01"), 1.0);
+    assert_eq!(
+        StatevectorSimulator
+            .run(&routed, 10)
+            .unwrap()
+            .probability("01"),
+        1.0
+    );
 }
 
 #[test]
@@ -132,10 +140,39 @@ fn gates_inside_if_blocks_are_routed_and_layout_is_restored() {
 }
 
 #[test]
-#[should_panic(expected = "used more than once")]
-fn gate_on_the_same_qubit_twice_is_rejected() {
-    let mut qc = QuantumCircuit::new();
-    qc.add_register("q", 2);
-    qc.cx(1, 1);
-    route(&qc, CouplingMap::linear(2));
+fn circuits_that_cannot_be_routed_are_errors() {
+    let circuit = |n: usize| {
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", n);
+        qc
+    };
+    let error = |qc: QuantumCircuit, coupling_map: CouplingMap| {
+        let mut passes = PassManager::new();
+        passes.add_pass(OptimizationPass);
+        passes.add_pass(BasicSwapRouter { coupling_map });
+        passes.run(qc).unwrap_err()
+    };
+    let mut twice = circuit(2);
+    twice.cx(1, 1);
+    let e = error(twice, CouplingMap::linear(2));
+    assert!(matches!(e, RusqError::DuplicateQubit(1)), "{e}");
+
+    let e = error(circuit(3), CouplingMap::linear(2));
+    assert_eq!(
+        e.to_string(),
+        "The circuit needs 3 qubits, the device has 2"
+    );
+
+    // Two halves without a connection, also inside of an `if`.
+    let mut halves = CouplingMap::new(4);
+    halves.add_edge(0, 1);
+    halves.add_edge(2, 3);
+    let mut body = circuit(4);
+    body.cx(1, 2);
+    let mut qc = circuit(4);
+    qc.add_classical_register("c", 1);
+    qc.cx(0, 1);
+    qc.if_true(0, body);
+    let e = error(qc, halves);
+    assert!(matches!(e, RusqError::NotConnected(1, 2)), "{e}");
 }

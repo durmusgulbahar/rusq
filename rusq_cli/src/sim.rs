@@ -12,7 +12,7 @@ pub fn sim() {
     qc_sv.cx(q, q + 1);
 
     let simulator = StatevectorSimulator;
-    let sv = simulator.run_statevector(&qc_sv);
+    let sv = simulator.run_statevector(&qc_sv).unwrap();
 
     println!("Statevector:");
     for (idx, amplitude) in sv.iter().enumerate() {
@@ -38,7 +38,7 @@ pub fn sim() {
     qc_shots.measure(q + 1, c + 1);
 
     let shots = 1000;
-    let result = simulator.run(&qc_shots, shots);
+    let result = simulator.run(&qc_shots, shots).unwrap();
 
     println!("\nMeasurement counts ({} shots):", shots);
     let mut pairs: Vec<_> = result.counts.iter().collect();

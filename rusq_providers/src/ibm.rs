@@ -202,9 +202,7 @@ impl IbmQuantumProvider {
     fn job_body(&self, circuit: &QuantumCircuit, shots: usize) -> Result<Value, ProviderError> {
         let mut flat = circuit.clone();
         flat.classical_registers.clear();
-        let qasm = OpenQasm3Generator
-            .generate(&flat)
-            .map_err(ProviderError::Compilation)?;
+        let qasm = OpenQasm3Generator.generate(&flat)?;
 
         Ok(json!({
             "program_id": "sampler",

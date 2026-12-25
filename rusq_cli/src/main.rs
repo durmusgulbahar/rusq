@@ -20,7 +20,7 @@ fn run_grover_demo() {
     circuit.measure_all();
     let simulator = StatevectorSimulator;
     let shots = 1000;
-    let result = simulator.run(&circuit, shots);
+    let result = simulator.run(&circuit, shots).unwrap();
 
     println!("{}", circuit.draw());
     println!("\n=== RESULTS ===");

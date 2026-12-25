@@ -19,7 +19,7 @@ fn main() {
 
     let circuit = repetition_code(P);
     let start = Instant::now();
-    let result = StatevectorSimulator.run(&circuit, shots);
+    let result = StatevectorSimulator.run(&circuit, shots).unwrap();
     let seconds = start.elapsed().as_secs_f64();
 
     // Bit order: bit[0] is the leftmost character: s0 s1 r0 r1 r2.

@@ -46,8 +46,8 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
 - [x] IBM provider ported to quantum.cloud.ibm.com (IAM + Service-CRN), bit order fixed, registers merged
 - [ ] **IBM provider: verify against a live account** (results format, `default_shots`)
 - [ ] IBM hardware requires ISA circuits → basis-gate translation (see Phase 5)
-- [ ] Simulators return `Result` instead of panicking on invalid circuits / unbound parameters
-- [ ] QASM backend: use `RusqError` instead of `Result<_, String>`
+- [x] Simulators, transpiler passes and the local provider return `Result` instead of panicking on invalid circuits, unbound parameters or too many qubits
+- [x] QASM backend: `RusqError` instead of `Result<_, String>`
 - [x] One definition of each gate (`Gate::unitary`) and one kernel for both simulators
 - [ ] Document the depolarizing convention (Rusq: X/Y/Z each p/3; Qiskit: p/4 incl. identity) and offer both
 - [ ] Router: route `CCX` (or decompose it first)
@@ -58,7 +58,7 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
 - [ ] `If` with `else` branch and register-valued conditions (`if (c == 5)`) in the builder (the OpenQASM reader turns them into `if`s on single bits)
 - [x] Parameter expressions: sums and multiples (`2*theta + phi`)
 - [x] `QuantumCircuit::measure_all()`
-- [ ] Grover for n > 3 qubits (needs multi-controlled Z with ancillas)
+- [x] Grover for n > 3 qubits
 - [x] `QuantumCircuit::inverse()`, `depth()`, `count_ops()`, `power()`
 - [ ] Observables & expectation values (`PauliString`, `SparsePauliOp`, `⟨ψ|H|ψ⟩`)
 - [x] OpenQASM **parser**: version 2, and the circuits of version 3 (not: loops, subroutines, classical arithmetic, timing)

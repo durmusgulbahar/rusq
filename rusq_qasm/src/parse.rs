@@ -7,7 +7,7 @@
 //! subroutines, classical arithmetic, timing) is refused with an error that names the line.
 //! Files are never read: only the two standard includes are known.
 
-use rusq_core::{Gate, IntoParamExpr, Parameter, ParameterExpr, QuantumCircuit};
+use rusq_core::{Gate, IntoParamExpr, Parameter, ParameterExpr, QuantumCircuit, RusqError};
 use rusq_core::{VirtualBit, VirtualQubit};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -32,7 +32,13 @@ const MAX_NESTING: usize = 100;
 /// let circuit = rusq_qasm::parse(bell).unwrap();
 /// assert_eq!(circuit.count_ops()["measure"], 2);
 /// ```
-pub fn parse(program: &str) -> Result<QuantumCircuit, String> {
+pub fn parse(program: &str) -> Result<QuantumCircuit, RusqError> {
+    let circuit = read_program(program).map_err(RusqError::OpenQasm)?;
+    circuit.validate()?;
+    Ok(circuit)
+}
+
+fn read_program(program: &str) -> Result<QuantumCircuit, String> {
     let mut parser = Parser {
         tokens: tokenize(program)?,
         next: 0,
@@ -50,7 +56,6 @@ pub fn parse(program: &str) -> Result<QuantumCircuit, String> {
     let result = parser.program();
     let line = parser.line();
     result.map_err(|e| format!("line {line}: {e}"))?;
-    parser.circuit.validate().map_err(|e| e.to_string())?;
     Ok(parser.circuit)
 }
 

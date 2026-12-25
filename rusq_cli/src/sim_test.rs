@@ -25,7 +25,7 @@ pub fn sim_test() {
 
     let start_time = Instant::now();
 
-    let result = simulator.run(&circuit, shots);
+    let result = simulator.run(&circuit, shots).unwrap();
 
     // Classical register layout: syndrome[0,1] then result[0,1,2]
     // Success: result bits (positions 2,3,4) are all '0'

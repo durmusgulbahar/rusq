@@ -87,7 +87,7 @@ fn matrices_are_those_of_qiskit() {
                     .filter(|q| spread(input) >> q & 1 == 1)
                     .for_each(|q| c.x(q));
                 c.compose(&gate(&f.name, &f.angles, on, 5));
-                let state = StatevectorSimulator.run_statevector(&c);
+                let state = StatevectorSimulator.run_statevector(&c).unwrap();
                 let mut wanted = vec![Complex64::ZERO; 32];
                 for (output, (re, im)) in column.iter().enumerate() {
                     wanted[spread(output)] = Complex64::new(*re, *im);
@@ -118,8 +118,8 @@ fn both_simulators_agree() {
     for f in fixtures() {
         let mut c = prepared(5);
         c.compose(&gate(&f.name, &f.angles, &PLACES[2][..f.qubits], 5));
-        let state = StatevectorSimulator.run_statevector(&c);
-        let rho = DensityMatrixSimulator.simulate(&c);
+        let state = StatevectorSimulator.run_statevector(&c).unwrap();
+        let rho = DensityMatrixSimulator.simulate(&c).unwrap();
         for ((row, column), x) in rho.data.indexed_iter() {
             let wanted = state[row] * state[column].conj();
             assert!(close(*x, wanted), "{} at {row}, {column}", f.name);
@@ -132,10 +132,10 @@ fn inverses_undo_their_gates() {
     for f in fixtures() {
         let c = gate(&f.name, &f.angles, &PLACES[3][..f.qubits], 5);
         let mut both = prepared(5);
-        let before = StatevectorSimulator.run_statevector(&both);
+        let before = StatevectorSimulator.run_statevector(&both).unwrap();
         both.compose(&c);
         both.compose(&c.inverse().unwrap());
-        let after = StatevectorSimulator.run_statevector(&both);
+        let after = StatevectorSimulator.run_statevector(&both).unwrap();
         let same = before.iter().zip(&after).all(|(a, b)| close(*a, *b));
         assert!(same, "{}", f.name);
         assert_eq!(c.power(2).unwrap().instructions.len(), 2);
@@ -167,7 +167,7 @@ fn many_controls() {
         c.add_register("q", 7);
         (0..6).filter(|q| Some(*q) != off).for_each(|q| c.x(q));
         c.controlled(&[0, 1, 2, 3, 4, 5], Gate::RY(VirtualQubit(6), angle()));
-        let state = StatevectorSimulator.run_statevector(&c);
+        let state = StatevectorSimulator.run_statevector(&c).unwrap();
         let one: f64 = state.iter().skip(64).map(|x| x.norm_sqr()).sum();
         let wanted = match off {
             None => (theta / 2.0).sin().powi(2),

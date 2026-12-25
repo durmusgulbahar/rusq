@@ -1,4 +1,4 @@
-use rusq_core::{Parameter, QuantumCircuit};
+use rusq_core::{Gate, Parameter, QuantumCircuit, VirtualQubit};
 use std::f64::consts::PI;
 
 // ─── QFT ──────────────────────────────────────────────────────────────────
@@ -27,7 +27,7 @@ pub fn qft(n: usize) -> QuantumCircuit {
     for i in (0..n).rev() {
         qc.h(i);
         for j in (0..i).rev() {
-            qc.cp(j, i, PI / (1_u64 << (i - j)) as f64);
+            qc.cp(j, i, PI / 2_f64.powi((i - j) as i32));
         }
     }
 
@@ -52,7 +52,7 @@ pub fn inverse_qft(n: usize) -> QuantumCircuit {
 
     for i in 0..n {
         for j in 0..i {
-            qc.cp(j, i, -PI / (1_u64 << (i - j)) as f64);
+            qc.cp(j, i, -PI / 2_f64.powi((i - j) as i32));
         }
         qc.h(i);
     }
@@ -64,12 +64,12 @@ pub fn inverse_qft(n: usize) -> QuantumCircuit {
 
 /// Build a phase-flip oracle that marks basis state `target` with a −1 phase.
 ///
-/// Works for 1, 2, or 3 qubits. For larger systems, decompose with ancilla
-/// qubits or a custom multi-controlled-Z.
+/// # Panics
+/// If `n_qubits` is 0 or more than 63, or if `target` does not fit in that many qubits.
 pub fn grover_oracle(n_qubits: usize, target: usize) -> QuantumCircuit {
     assert!(
-        (1..=3).contains(&n_qubits),
-        "grover_oracle: supports 1–3 qubits (n={n_qubits} requires ancilla, not yet implemented)"
+        (1..64).contains(&n_qubits),
+        "grover_oracle: needs 1 to 63 qubits, not {n_qubits}"
     );
     assert!(
         target < (1 << n_qubits),
@@ -102,6 +102,9 @@ pub fn grover_oracle(n_qubits: usize, target: usize) -> QuantumCircuit {
 ///
 /// Use [`optimal_iterations`] to compute the theoretically best iteration count.
 ///
+/// # Panics
+/// Where [`grover_oracle`] does.
+///
 /// # Example
 /// ```
 /// use rusq_algorithms::{grover, optimal_iterations};
@@ -110,10 +113,6 @@ pub fn grover_oracle(n_qubits: usize, target: usize) -> QuantumCircuit {
 /// let circuit = grover(3, 5, iters);
 /// ```
 pub fn grover(n_qubits: usize, target: usize, iterations: usize) -> QuantumCircuit {
-    assert!(
-        (1..=3).contains(&n_qubits),
-        "grover: supports 1–3 qubits (n={n_qubits} requires ancilla, not yet implemented)"
-    );
     let oracle = grover_oracle(n_qubits, target);
     let diffusion = grover_diffusion(n_qubits);
 
@@ -139,7 +138,7 @@ pub fn grover(n_qubits: usize, target: usize, iterations: usize) -> QuantumCircu
 /// θ = asin(1/√N); it is maximal at k = ⌊π / (4θ)⌋.
 /// (The common shortcut round(π/4·√N) is wrong for small N, e.g. N = 4.)
 pub fn optimal_iterations(n_qubits: usize) -> usize {
-    let n = (1_usize << n_qubits) as f64;
+    let n = 2_f64.powi(n_qubits as i32);
     let theta = (1.0 / n.sqrt()).asin();
     (PI / (4.0 * theta)).floor() as usize
 }
@@ -166,19 +165,10 @@ fn grover_diffusion(n: usize) -> QuantumCircuit {
     qc
 }
 
-/// Multi-controlled Z gate for 1–3 qubits.
-/// For n=3 uses H·CCX·H decomposition (CCZ = H₂·CCX·H₂).
+/// Phase −1 where all qubits are 1.
 fn mcz(qc: &mut QuantumCircuit, n: usize) {
-    match n {
-        1 => qc.z(0),
-        2 => qc.cz(0, 1),
-        3 => {
-            qc.h(2);
-            qc.ccx(0, 1, 2);
-            qc.h(2);
-        }
-        _ => panic!("mcz: n={n} requires ancilla (not yet supported)"),
-    }
+    let controls: Vec<usize> = (0..n - 1).collect();
+    qc.controlled(&controls, Gate::Z(VirtualQubit(n - 1)));
 }
 
 // ─── QAOA – MaxCut ────────────────────────────────────────────────────────

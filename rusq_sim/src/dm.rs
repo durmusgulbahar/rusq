@@ -1,7 +1,10 @@
 use crate::kernel;
 use ndarray::Array2;
 use num_complex::Complex64;
-use rusq_core::{Gate, Matrix, QuantumCircuit};
+use rusq_core::limits::check_memory;
+use rusq_core::{Gate, Matrix, QuantumCircuit, RusqError};
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 // ─── DensityMatrix ────────────────────────────────────────────────────────
 
@@ -9,18 +12,21 @@ use rusq_core::{Gate, Matrix, QuantumCircuit};
 ///
 /// Row/column indices use the same little-endian bit convention as the
 /// statevector simulator: qubit 0 is bit 0 (LSB).
+#[derive(Debug, Clone, PartialEq)]
 pub struct DensityMatrix {
     pub data: Array2<Complex64>,
     pub num_qubits: usize,
 }
 
 impl DensityMatrix {
-    /// |0…0⟩⟨0…0| — the standard initial state.
-    pub fn zero_state(num_qubits: usize) -> Self {
+    /// |0…0⟩⟨0…0| — the standard initial state. An error if it needs too much memory.
+    pub fn zero_state(num_qubits: usize) -> Result<Self, RusqError> {
+        let bytes = crate::bytes_of_amplitudes(2 * num_qubits.min(50));
+        check_memory(bytes, "the density matrix").map_err(RusqError::TooLarge)?;
         let dim = 1 << num_qubits;
         let mut data = Array2::<Complex64>::zeros((dim, dim));
         data[[0, 0]] = Complex64::new(1.0, 0.0);
-        DensityMatrix { data, num_qubits }
+        Ok(DensityMatrix { data, num_qubits })
     }
 
     /// Diagonal of ρ: P(basis state k) = ρ_{kk}.
@@ -72,12 +78,9 @@ impl DensityMatrix {
 /// sampling is needed — a single `simulate()` call gives the exact mixed state.
 pub struct DensityMatrixSimulator;
 
-/// One classical outcome history and the (unnormalized) state that goes with it.
-/// The trace of `rho` is the probability of reaching this classical state.
-struct Branch {
-    classical: Vec<u8>,
-    rho: DensityMatrix,
-}
+/// The (unnormalized) state for each history of measurement results, by classical bits. The
+/// trace of a state is the probability of these bits.
+type Branches = BTreeMap<Vec<u8>, DensityMatrix>;
 
 impl DensityMatrixSimulator {
     /// Simulate `circuit` and return the exact final density matrix.
@@ -85,70 +88,76 @@ impl DensityMatrixSimulator {
     /// Mid-circuit measurements are exact: every outcome is kept as a separate
     /// branch (weighted by its probability) so `if` blocks see the right bit.
     /// The returned state is the average over all measurement outcomes.
-    pub fn simulate(&self, circuit: &QuantumCircuit) -> DensityMatrix {
-        crate::assert_valid(circuit);
-        let mut branches = vec![Branch {
-            classical: vec![0; circuit.num_bits],
-            rho: DensityMatrix::zero_state(circuit.num_qubits),
-        }];
-        run(&circuit.instructions, &mut branches);
+    ///
+    /// An error if the circuit is invalid, has free parameters, or needs more memory than
+    /// [`max_memory`](rusq_core::limits::max_memory): 16 bytes for each of the 4^n entries,
+    /// at least three times, and more with each measured bit.
+    pub fn simulate(&self, circuit: &QuantumCircuit) -> Result<DensityMatrix, RusqError> {
+        crate::check_circuit(circuit)?;
+        check_branches(1, circuit.num_qubits, circuit.num_bits)?;
+        let start = DensityMatrix::zero_state(circuit.num_qubits)?;
+        let mut branches = Branches::from([(vec![0; circuit.num_bits], start)]);
+        run(&circuit.instructions, &mut branches)?;
 
-        let mut total = DensityMatrix::zero_state(circuit.num_qubits);
-        total.data.fill(Complex64::new(0.0, 0.0));
-        for b in branches {
-            total.data += &b.rho.data;
+        let mut states = branches.into_values();
+        let mut total = states.next().expect("the probabilities add up to 1");
+        for rho in states {
+            total.data += &rho.data;
         }
-        total
+        Ok(total)
     }
 }
 
-fn run(instructions: &[Gate], branches: &mut Vec<Branch>) {
+/// Fails if this many branches take too much memory (with two more matrices to work with).
+fn check_branches(branches: usize, num_qubits: usize, num_bits: usize) -> Result<(), RusqError> {
+    let matrices = crate::bytes_of_amplitudes(2 * num_qubits.min(50));
+    let bytes = matrices.saturating_mul(branches as u128 + 2);
+    let bits = (num_bits as u128 + 64).saturating_mul(branches as u128);
+    let what = format!("the density matrix, with {branches} histories of measurement results,");
+    check_memory(bytes.saturating_add(bits), &what).map_err(RusqError::TooLarge)
+}
+
+fn run(instructions: &[Gate], branches: &mut Branches) -> Result<(), RusqError> {
     for gate in instructions {
         match gate {
             Gate::Measure(q, bit) => {
-                let mut next = Vec::new();
-                for b in branches.drain(..) {
+                if let Some((bits, rho)) = branches.first_key_value() {
+                    check_branches(2 * branches.len(), rho.num_qubits, bits.len())?;
+                }
+                for (mut bits, rho) in std::mem::take(branches) {
                     for outcome in [0, 1] {
-                        let rho = project(&b.rho, q.0, outcome);
+                        let rho = project(&rho, q.0, outcome);
                         if trace(&rho) > 1e-15 {
-                            let mut classical = b.classical.clone();
-                            classical[bit.0] = outcome as u8;
-                            add_branch(&mut next, Branch { classical, rho });
+                            bits[bit.0] = outcome as u8;
+                            add_branch(branches, bits.clone(), rho);
                         }
                     }
                 }
-                *branches = next;
             }
             Gate::If {
                 condition: (bit, expected),
                 then_branch,
             } => {
-                let (mut taken, skipped): (Vec<_>, Vec<_>) = branches
-                    .drain(..)
-                    .partition(|b| b.classical[bit.0] == *expected as u8);
-                run(then_branch, &mut taken);
+                let (mut taken, skipped): (Branches, Branches) = std::mem::take(branches)
+                    .into_iter()
+                    .partition(|(bits, _)| bits[bit.0] == *expected as u8);
+                run(then_branch, &mut taken)?;
                 *branches = skipped;
-                for b in taken {
-                    add_branch(branches, b);
+                for (bits, rho) in taken {
+                    add_branch(branches, bits, rho);
                 }
             }
-            _ => {
-                for b in branches.iter_mut() {
-                    apply_gate(&mut b.rho, gate);
-                }
-            }
+            _ => branches.values_mut().for_each(|rho| apply_gate(rho, gate)),
         }
     }
+    Ok(())
 }
 
-/// Add `branch`, merging it into an existing branch with the same classical bits.
-fn add_branch(branches: &mut Vec<Branch>, branch: Branch) {
-    match branches
-        .iter_mut()
-        .find(|b| b.classical == branch.classical)
-    {
-        Some(existing) => existing.rho.data += &branch.rho.data,
-        None => branches.push(branch),
+/// Adds a branch; if there is one with the same classical bits, their states add up.
+fn add_branch(branches: &mut Branches, bits: Vec<u8>, rho: DensityMatrix) {
+    match branches.entry(bits) {
+        Entry::Occupied(mut same) => same.get_mut().data += &rho.data,
+        Entry::Vacant(new) => drop(new.insert(rho)),
     }
 }
 
@@ -185,7 +194,7 @@ fn apply_gate(dm: &mut DensityMatrix, gate: &Gate) {
         Gate::Measure(..) | Gate::If { .. } => unreachable!("handled in run()"),
 
         unitary => {
-            let u = unitary.unitary().unwrap_or_else(|e| panic!("{e}"));
+            let u = unitary.unitary().expect("a checked circuit");
             let (data, n) = (&mut dm.data, dm.num_qubits);
             sandwich(data, n, kernel::mask(&u.controls), &u.targets, &u.matrix);
         }
@@ -313,7 +322,7 @@ mod tests {
 
     #[test]
     fn test_zero_state_purity() {
-        let dm = DensityMatrix::zero_state(1);
+        let dm = DensityMatrix::zero_state(1).unwrap();
         assert!(
             approx(dm.purity(), 1.0),
             "pure state purity = {}",
@@ -326,7 +335,7 @@ mod tests {
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 1);
         qc.x(0);
-        let dm = DensityMatrixSimulator.simulate(&qc);
+        let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
         let p = dm.probabilities();
         assert!(approx(p[0], 0.0));
         assert!(approx(p[1], 1.0));
@@ -337,7 +346,7 @@ mod tests {
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 1);
         qc.h(0);
-        let dm = DensityMatrixSimulator.simulate(&qc);
+        let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
         let p = dm.probabilities();
         assert!(approx(p[0], 0.5));
         assert!(approx(p[1], 0.5));
@@ -351,7 +360,7 @@ mod tests {
         let q = qc.add_register("q", 2);
         qc.h(q);
         qc.cx(q, q + 1);
-        let dm = DensityMatrixSimulator.simulate(&qc);
+        let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
         let p = dm.probabilities();
         // |00⟩ = 0.5, |01⟩ = 0, |10⟩ = 0, |11⟩ = 0.5
         assert!(approx(p[0], 0.5));
@@ -368,7 +377,7 @@ mod tests {
         qc.add_register("q", 1);
         qc.h(0);
         qc.depolarizing(0, 0.3);
-        let dm = DensityMatrixSimulator.simulate(&qc);
+        let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
         assert!(dm.purity() < 1.0, "depolarizing noise must reduce purity");
         assert!(dm.purity() > 0.0);
     }
@@ -380,7 +389,7 @@ mod tests {
         qc.add_register("q", 1);
         qc.x(0);
         qc.amplitude_damping(0, 0.5);
-        let dm = DensityMatrixSimulator.simulate(&qc);
+        let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
         let p = dm.probabilities();
         // P(|0⟩) = p = 0.5, P(|1⟩) = 1-p = 0.5
         assert!(approx(p[0], 0.5), "P(0) = {}", p[0]);
@@ -395,7 +404,7 @@ mod tests {
         qc.add_register("q", 1);
         qc.h(0);
         qc.phase_damping(0, 0.8);
-        let dm = DensityMatrixSimulator.simulate(&qc);
+        let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
         let p = dm.probabilities();
         assert!(approx(p[0], 0.5), "P(0) = {}", p[0]);
         assert!(approx(p[1], 0.5), "P(1) = {}", p[1]);
@@ -409,7 +418,7 @@ mod tests {
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 1);
         qc.h(0);
-        let dm = DensityMatrixSimulator.simulate(&qc);
+        let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
         let s = 1.0 / 2.0_f64.sqrt();
         let psi = vec![Complex64::new(s, 0.0), Complex64::new(s, 0.0)];
         let f = dm.fidelity_with_pure(&psi);
@@ -419,7 +428,7 @@ mod tests {
     #[test]
     fn test_expectation_z() {
         // |0⟩ → ⟨Z⟩ = 1
-        let dm = DensityMatrix::zero_state(1);
+        let dm = DensityMatrix::zero_state(1).unwrap();
         assert!(approx(dm.expectation_z(0), 1.0));
     }
 
@@ -429,7 +438,7 @@ mod tests {
         qc.add_register("q", 1);
         qc.x(0);
         qc.reset(0);
-        let dm = DensityMatrixSimulator.simulate(&qc);
+        let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
         let p = dm.probabilities();
         assert!(approx(p[0], 1.0));
         assert!(approx(p[1], 0.0));
@@ -441,7 +450,7 @@ mod tests {
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 1);
         qc.bit_flip(0, 1.0);
-        let dm = DensityMatrixSimulator.simulate(&qc);
+        let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
         let p = dm.probabilities();
         assert!(approx(p[1], 1.0));
     }
@@ -453,7 +462,7 @@ mod tests {
         qc.x(0);
         qc.x(1);
         qc.ccx(0, 1, 2);
-        let dm = DensityMatrixSimulator.simulate(&qc);
+        let dm = DensityMatrixSimulator.simulate(&qc).unwrap();
         let p = dm.probabilities();
         // |111⟩ = index 7
         assert!(approx(p[7], 1.0), "P(111) = {}", p[7]);

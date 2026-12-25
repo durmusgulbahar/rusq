@@ -1,6 +1,7 @@
 pub mod draw;
 pub mod error;
 pub mod gate;
+pub mod limits;
 pub mod optimization;
 pub mod param;
 

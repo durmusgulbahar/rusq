@@ -30,4 +30,18 @@ pub enum RusqError {
 
     #[error("Unbound parameter '{0}': call circuit.bind() before simulation")]
     UnboundParameter(String),
+
+    /// More memory than [`limits::max_memory`](crate::limits::max_memory).
+    #[error("{0}")]
+    TooLarge(String),
+
+    #[error("The circuit needs {0} qubits, the device has {1}")]
+    TooManyQubits(usize, usize),
+
+    #[error("Qubits {0} and {1} of the device are not connected, not even through others")]
+    NotConnected(usize, usize),
+
+    /// From reading or writing OpenQASM; when reading, it names the line.
+    #[error("OpenQASM: {0}")]
+    OpenQasm(String),
 }

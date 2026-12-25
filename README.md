@@ -30,7 +30,7 @@ qc.measure(q, c);
 qc.measure(q + 1, c + 1);
 
 println!("{}", qc.draw());
-let result = StatevectorSimulator.run(&qc, 1000);   // ≈ {"00": 500, "11": 500}
+let result = StatevectorSimulator.run(&qc, 1000).unwrap();   // ≈ {"00": 500, "11": 500}
 let qasm = OpenQasm3Generator.generate(&qc).unwrap();
 let same = rusq_qasm::parse(&qasm).unwrap();        // also reads OpenQASM 2
 assert_eq!(same.instructions, qc.instructions);
@@ -98,7 +98,7 @@ rusq.estimate(c, 1_000_000, seed=1)   # sample + decode in Rust: {'errors': ...,
 | **Simulation** | Statevector simulator (bitwise kernels, shots parallelised with Rayon) · density-matrix simulator (exact Kraus channels, purity, fidelity, ⟨Z⟩) |
 | **Noise** | Depolarizing, bit flip, phase flip, amplitude damping (T1), phase damping (T2) |
 | **Compilation** | Peephole optimizer · `PassManager` · coupling maps (linear, ring, grid, full) · layout & SWAP routing · writes OpenQASM 3, reads OpenQASM 2 and 3 |
-| **Algorithms** | QFT / inverse QFT · Grover · QAOA MaxCut (parameterised) |
+| **Algorithms** | QFT / inverse QFT · Grover (any number of qubits) · QAOA MaxCut (parameterised) |
 | **Error correction** | Stim-compatible circuits, sampling and detector error models · code generators (repetition, surface, color, CSS, bivariate bicycle) · matching, correlated matching, BP+OSD and Relay-BP decoders · leakage · shortest logical errors, and where in the circuit errors come from · Pauli strings and Clifford tableaus · command line and Python |
 | **Execution** | `QuantumProvider` trait · local simulator provider · IBM Quantum Platform (Sampler V2 REST API; needs ISA circuits, not yet verified live) |
 | **Visualisation** | ASCII circuit drawer · timelines of `.stim` circuits as text (the same as Stim's) and SVG |
@@ -126,7 +126,8 @@ QASM, hardware providers) at the bottom.
 
 Circuits and models from outside cannot exhaust the machine: a simulation, analysis or
 decoder that would take more than 4 GiB is refused with an error (set
-`RUSQ_MAX_MEMORY_GIB` to change this), as are `REPEAT` blocks nested more than 256 deep
+`RUSQ_MAX_MEMORY_GIB` to change this; 4 GiB are 27 qubits of a statevector with measurements
+and 13 of a density matrix), as are `REPEAT` blocks nested more than 256 deep
 and circuits of more than 2^32 steps. See `rusq_stab::limits`. An OpenQASM program may
 stand for at most 10 million operations and 2^24 qubits; no files are read for `include`.
 
