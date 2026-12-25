@@ -10,9 +10,10 @@
 //! ## Any circuit can be submitted
 //! IBM hardware rejects circuits that are not written in the device's own gates and
 //! connections ("ISA circuits"). [`IbmQuantumProvider`] asks for the configuration of the
-//! device and translates with [`rusq_transpile::for_device`]: qubit `i` of the circuit
-//! starts on qubit `i` of the device. To choose other qubits, use their numbers in the
-//! circuit. Noise channels and free parameters are errors.
+//! device and translates with [`rusq_transpile::for_device`], which also chooses the qubits.
+//! It looks only at the connections, not at the error rates of the qubits. To choose them
+//! yourself, write the circuit with their numbers and with gates only on connected qubits:
+//! then they stay. Noise channels and free parameters are errors.
 //!
 //! ## Not yet verified against a live account
 //! Endpoints, headers, bodies and status values follow IBM's REST API reference and its
@@ -369,7 +370,7 @@ impl QuantumProvider for IbmQuantumProvider {
     fn submit(&self, circuit: &QuantumCircuit, shots: usize) -> Result<JobId, ProviderError> {
         check_runs_on_hardware(circuit)?;
         let (coupling_map, two_qubit) = self.device()?;
-        let native = for_device(circuit, coupling_map, two_qubit)?;
+        let native = for_device(circuit, coupling_map, two_qubit)?.circuit;
         let body = self.job_body(&native, shots)?;
         let created: JobCreated = self
             .request(reqwest::Method::POST, "/jobs")?

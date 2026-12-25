@@ -41,6 +41,10 @@ pub enum RusqError {
     #[error("Qubits {0} and {1} of the device are not connected, not even through others")]
     NotConnected(usize, usize),
 
+    /// Where the qubits of a circuit start on a device.
+    #[error("Layout: {0}")]
+    InvalidLayout(String),
+
     /// From reading or writing OpenQASM; when reading, it names the line.
     #[error("OpenQASM: {0}")]
     OpenQasm(String),

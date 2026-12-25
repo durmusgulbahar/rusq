@@ -90,15 +90,16 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
 - [ ] One reproducible benchmark suite: time and peak memory, one and many threads, Linux and macOS
 - [ ] SIMD / chunked parallel gate kernels for large statevectors
 - [ ] Gate fusion pass
+- [ ] A smaller `Gate` (104 bytes): it decides the memory of large translated circuits
 - [ ] Optional GPU backend (feature-gated)
 
 ## Phase 5 — Transpiler & hardware
 
 - [x] Basis-gate decomposition: `{rz, sx, x}` with `cz` or `cx`, any gate, any number of controls, symbolic angles
 - [x] 1-qubit gate resynthesis
-- [ ] SABRE layout & routing (replacing `BasicSwapRouter`): most of the extra two-qubit gates against Qiskit come from routing
-- [ ] 2-qubit block resynthesis, commutation-aware cancellation, cheaper gates with many controls
-- [ ] IBM's fractional gates (`rx`, `rzz`); avoiding qubits and connections with high errors
+- [x] SABRE layout & routing, two-qubit block resynthesis: fewer two-qubit gates than Qiskit's level 3 on average
+- [ ] Commutation-aware cancellation, cheaper gates with many controls
+- [ ] Avoiding qubits and connections with high errors (Qiskit does it); IBM's fractional gates (`rx`, `rzz`)
 - [ ] IBM provider: integration test behind a feature flag + env var token, async (`tokio`) variant
 - [ ] Additional providers (IonQ, AWS Braket) behind cargo features
 

@@ -86,7 +86,11 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   the line. Programs from outside are safe to read: no files are opened, and small programs
   that would expand to huge circuits are refused.
 - `rusq_transpile::for_device` and the pass `NativeGates`: any circuit in the gates of a
-  device (RZ, SX, X and CZ or CX), on its connections. Angles can stay symbolic.
+  device (RZ, SX, X and CZ or CX), on its connections. Angles can stay symbolic. The result
+  is a `Routed`: the circuit, and where each qubit starts and ends.
+- `SabreRouter` chooses where the qubits start and inserts SWAPs (SABRE, with 20 trials). It
+  prefers SWAPs right after a gate on the same two qubits, which cost one CX, not three.
+- Gates that follow each other on two qubits become at most three CX.
 - `IbmQuantumProvider` reads the configuration of the device and translates circuits for it.
   Noise channels and free parameters are errors; instances in Frankfurt (`eu-de`) work.
 - `rusq_qasm::DeviceQasm3Generator` writes qubits of a device (`$3`); `parse` reads them.
@@ -100,8 +104,10 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 - The simulators refuse circuits that need more than 4 GiB (`RUSQ_MAX_MEMORY_GIB`), as the
   QEC layer does. Before, 40 qubits ended the process.
 - Grover's search works for any number of qubits (was 1 to 3).
-- **Breaking:** `BasicSwapRouter` refuses gates on three or more qubits; before, it left them
-  on qubits that may not be connected. `for_device` splits them first.
+- **Breaking:** `SabreRouter` replaces `BasicSwapRouter`. Qubit `i` no longer always starts
+  on qubit `i` of the device, unless the circuit fits like that or `layout` says so. Gates on
+  three or more qubits are errors; before, they were left on qubits that may not be
+  connected. `for_device` splits them first.
 - IBM jobs carry the number of shots in the PUB, as in IBM's Sampler guide.
 - **Breaking:** `Gate` and `ParameterExpr` have new variants, and the simulators' gate
   kernels are one now: the density-matrix simulator is 2-5x faster on most single-qubit

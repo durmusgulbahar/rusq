@@ -984,6 +984,7 @@ version = "0.1.0"
 dependencies = [
  "num-complex",
  "rand",
+ "rayon",
  "rusq_algorithms",
  "rusq_core",
  "rusq_sim",

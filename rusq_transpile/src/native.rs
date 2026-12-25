@@ -2,15 +2,20 @@
 //!
 //! Global phases are dropped, as nothing can measure them. Parameters stay symbolic.
 
-use crate::{BasicSwapRouter, CouplingMap, OptimizationPass, PassManager, TranspilerPass};
+use crate::blocks::Blocks;
+use crate::{CouplingMap, OptimizationPass, Routed, SabreRouter, TranspilerPass};
 use num_complex::Complex64;
 use rusq_core::{Gate, IntoParamExpr, Matrix, ParameterExpr, QuantumCircuit, RusqError};
 use rusq_core::{Unitary, VirtualQubit};
 use std::collections::{BTreeMap, HashMap};
+use std::convert::Infallible;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 /// Angles closer than this are the same.
-const EPSILON: f64 = 1e-12;
+pub(crate) const EPSILON: f64 = 1e-12;
+
+/// Angles between two qubits smaller than this are not worth a two-qubit gate on a device.
+const NEGLIGIBLE: f64 = 1e-6;
 
 /// The two-qubit gate of a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,16 +39,20 @@ impl TranspilerPass for NativeGates {
         "NativeGates"
     }
 
-    fn run(&self, mut circuit: QuantumCircuit) -> Result<QuantumCircuit, RusqError> {
+    fn run(&self, circuit: QuantumCircuit) -> Result<QuantumCircuit, RusqError> {
         circuit.validate()?;
-        circuit.instructions = translate(&circuit.instructions, circuit.num_qubits, self.two_qubit);
-        Ok(circuit)
+        Ok(translate(circuit, self.two_qubit, 10.0 * EPSILON))
     }
 }
 
 /// The circuit as a device can run it: only its gates, two-qubit gates only on connected
-/// qubits. Qubit `i` of the circuit starts on qubit `i` of the device; measurements write
-/// into the same classical bits as before.
+/// qubits.
+///
+/// [`SabreRouter`] chooses where the qubits start; the result says where that is, and where
+/// they are at the end. Measurements write into the same classical bits as before.
+/// Interactions of two qubits by less than a millionth of a radian are left out: that
+/// changes the fidelity by 1e-12, while a CX on today's devices has an error of about 1e-3.
+/// ([`NativeGates`] alone leaves out nothing.)
 ///
 /// ```
 /// use rusq_core::QuantumCircuit;
@@ -53,61 +62,112 @@ impl TranspilerPass for NativeGates {
 /// qc.add_register("q", 3);
 /// qc.h(0);
 /// qc.cx(0, 2);
+/// qc.cx(2, 1);
 /// qc.measure_all();
-/// let native = for_device(&qc, CouplingMap::linear(5), TwoQubitGate::Cz).unwrap();
-/// assert_eq!(native.count_ops()["cz"], 4); // three for the swap that brings them together
+/// // On a line, qubit 2 has to be between the others.
+/// let native = for_device(&qc, CouplingMap::linear(3), TwoQubitGate::Cz).unwrap();
+/// assert_eq!(native.initial_layout[2], 1);
+/// assert_eq!(native.circuit.count_ops()["cz"], 2);
 /// ```
 pub fn for_device(
     circuit: &QuantumCircuit,
     coupling_map: CouplingMap,
     two_qubit: TwoQubitGate,
-) -> Result<QuantumCircuit, RusqError> {
+) -> Result<Routed, RusqError> {
+    circuit.validate()?;
+    let (circuit, names) = without_swaps(circuit);
     // First to have only gates on one or two qubits, which can be routed; then for the
     // swaps of the router.
-    let mut passes = PassManager::new();
-    passes.add_pass(OptimizationPass);
-    passes.add_pass(NativeGates { two_qubit });
-    passes.add_pass(BasicSwapRouter { coupling_map });
-    passes.add_pass(NativeGates { two_qubit });
-    let mut native = passes.run(circuit.clone())?;
+    let circuit = translate(OptimizationPass.run(circuit)?, two_qubit, NEGLIGIBLE);
+    let mut routed = SabreRouter::new(coupling_map).route(&circuit)?;
+    let mut native = translate(routed.circuit, two_qubit, NEGLIGIBLE);
     // Two-qubit gates that cancel leave gates that can be merged, and so on.
     loop {
         let before = native.instructions.len();
-        native = OptimizationPass.run(native)?;
-        native = NativeGates { two_qubit }.run(native)?;
+        native = translate(OptimizationPass.run(native)?, two_qubit, NEGLIGIBLE);
         if native.instructions.len() >= before {
-            return Ok(native);
+            break;
         }
     }
+    routed.circuit = native;
+    routed.final_layout = names.iter().map(|&q| routed.final_layout[q]).collect();
+    Ok(routed)
 }
 
-fn translate(gates: &[Gate], num_qubits: usize, two_qubit: TwoQubitGate) -> Vec<Gate> {
+/// Instead of a SWAP, the gates after it act on the other qubit. Also returns which qubit
+/// each one is at the end.
+fn without_swaps(circuit: &QuantumCircuit) -> (QuantumCircuit, Vec<usize>) {
+    let mut names: Vec<usize> = (0..circuit.num_qubits).collect();
+    let mut out = circuit.clone();
+    out.instructions.clear();
+    for gate in &circuit.instructions {
+        match gate {
+            Gate::SWAP(a, b) => names.swap(a.0, b.0),
+            gate => out.instructions.push(on_qubits(gate, &names)),
+        }
+    }
+    (out, names)
+}
+
+/// The gate on the qubits with these numbers.
+pub(crate) fn on_qubits(gate: &Gate, numbers: &[usize]) -> Gate {
+    let same = |e: &ParameterExpr| Ok::<_, Infallible>(e.clone());
+    let Ok(gate) = gate.map(&|q| VirtualQubit(numbers[q.0]), &same);
+    gate
+}
+
+/// `tolerance` is for the angles between two qubits, see [`Blocks`].
+fn translate(mut circuit: QuantumCircuit, to: TwoQubitGate, tolerance: f64) -> QuantumCircuit {
+    let gates = &circuit.instructions;
+    circuit.instructions = translate_gates(gates, circuit.num_qubits, to, tolerance);
+    circuit
+}
+
+fn translate_gates(
+    gates: &[Gate],
+    num_qubits: usize,
+    two_qubit: TwoQubitGate,
+    tolerance: f64,
+) -> Vec<Gate> {
     let mut writer = Writer {
         two_qubit,
         out: Vec::new(),
         waiting: BTreeMap::new(),
         last_rz: HashMap::new(),
     };
+    let mut blocks = Blocks::new(num_qubits, tolerance);
     for gate in gates {
         match gate {
             Gate::If {
                 condition,
                 then_branch,
-            } => writer.other(Gate::If {
-                condition: *condition,
-                then_branch: translate(then_branch, num_qubits, two_qubit),
-            }),
+            } => {
+                blocks.close_all(&mut |g| writer.unitary(g));
+                writer.other(Gate::If {
+                    condition: *condition,
+                    then_branch: translate_gates(then_branch, num_qubits, two_qubit, tolerance),
+                });
+            }
             unitary if unitary.is_unitary() => {
                 let on = unitary.qubits();
                 let idle = (0..num_qubits).filter(|q| !on.contains(q));
                 let idle: Vec<VirtualQubit> = idle.take(on.len()).map(VirtualQubit).collect();
                 let mut simple = Vec::new();
                 expand(unitary, &idle, &mut simple);
-                simple.into_iter().for_each(|g| writer.unitary(g));
+                for g in simple {
+                    blocks.add(g, &mut |g| writer.unitary(g));
+                }
             }
-            other => writer.other(other.clone()),
+            other => {
+                match &other.qubits()[..] {
+                    [] => blocks.close_all(&mut |g| writer.unitary(g)),
+                    on => blocks.close(on, &mut |g| writer.unitary(g)),
+                }
+                writer.other(other.clone());
+            }
         }
     }
+    blocks.close_all(&mut |g| writer.unitary(g));
     writer.finish()
 }
 
@@ -326,7 +386,7 @@ fn margolus(a: VirtualQubit, b: VirtualQubit, t: VirtualQubit, out: &mut Vec<Gat
 
 // ------------------------------------------------- into the gates of the device
 
-type Matrix2 = [[Complex64; 2]; 2];
+pub(crate) type Matrix2 = [[Complex64; 2]; 2];
 
 struct Writer {
     two_qubit: TwoQubitGate,
@@ -393,17 +453,10 @@ impl Writer {
     }
 
     fn write_waiting(&mut self, q: usize) {
-        let Some([[a, b], [c, d]]) = self.waiting.remove(&q) else {
-            return;
-        };
-        // e^{iγ} U(θ, φ, λ). An entry near 0 has no exact phase, so the phases of the two
-        // large entries must not depend on it.
-        let theta = 2.0 * c.norm().atan2(a.norm());
-        let (phi, lambda) = match theta < FRAC_PI_2 {
-            true => (c.arg() - a.arg(), d.arg() - c.arg()),
-            false => (c.arg() - a.arg(), (-b).arg() - a.arg()),
-        };
-        self.rotations(q, literal(theta), literal(phi), literal(lambda));
+        if let Some(matrix) = self.waiting.remove(&q) {
+            let [theta, phi, lambda] = angles_of(&matrix);
+            self.rotations(q, literal(theta), literal(phi), literal(lambda));
+        }
     }
 
     /// U(θ, φ, λ) up to a phase, with as few SX and X as possible.
@@ -469,7 +522,24 @@ fn in_one_turn(angle: ParameterExpr) -> ParameterExpr {
     }
 }
 
-fn multiply(a: &Matrix2, b: &Matrix2) -> Matrix2 {
+/// θ, φ, λ with U(θ, φ, λ) = the matrix, up to a phase.
+fn angles_of(&[[a, b], [c, d]]: &Matrix2) -> [f64; 3] {
+    // An entry near 0 has no exact phase, so the phases of the two large entries must not
+    // depend on it.
+    let theta = 2.0 * c.norm().atan2(a.norm());
+    match theta < FRAC_PI_2 {
+        true => [theta, c.arg() - a.arg(), d.arg() - c.arg()],
+        false => [theta, c.arg() - a.arg(), (-b).arg() - a.arg()],
+    }
+}
+
+/// The gate with this matrix, up to a phase.
+pub(crate) fn gate_of(q: VirtualQubit, matrix: &Matrix2) -> Gate {
+    let [theta, phi, lambda] = angles_of(matrix).map(literal);
+    Gate::U(q, theta, phi, lambda)
+}
+
+pub(crate) fn multiply(a: &Matrix2, b: &Matrix2) -> Matrix2 {
     let entry = |i: usize, j: usize| a[i][0] * b[0][j] + a[i][1] * b[1][j];
     [[entry(0, 0), entry(0, 1)], [entry(1, 0), entry(1, 1)]]
 }
