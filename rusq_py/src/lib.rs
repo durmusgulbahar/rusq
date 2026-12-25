@@ -10,6 +10,8 @@ use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2}
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use rusq_decode::DecoderSpec;
+use rusq_decode::collect::{CollectOptions, Task, TaskStats};
 use rusq_decode::{
     BpMethod, BpOsd, BpOsdOptions, Decoder, OsdMethod, RelayBp, RelayOptions, StoppingCriterion,
 };
@@ -890,6 +892,100 @@ fn estimate<'py>(
     Ok(d)
 }
 
+/// Logical error rates of many circuits and decoders, with a stopping rule, saved while
+/// they run and resumed where they stopped. Names and file format follow `sinter.collect`.
+///
+/// - `tasks`: pairs `(circuit, metadata)`; the metadata is a dict such as `{"d": 5}`.
+/// - `decoders`: `"matching"`, `"matching_correlated"`, `"bposd"`, `"relay"`, with options
+///   after the name: `"bposd max_iter=30 osd_method=osd_cs osd_order=5"`.
+/// - `max_shots` is rounded up to whole batches of 1024. `max_errors` stops a task early.
+/// - `progress`: called with the dict of a task whenever its progress has been saved.
+///
+/// Returns a list of dicts, for each circuit one per decoder. The counts depend only on the
+/// tasks, the limits and `seed`: not on `threads`, and not on interruptions.
+#[pyfunction]
+#[pyo3(signature = (tasks, *, max_shots, max_errors = None, decoders = None,
+    save_resume_filepath = None, seed = 0, threads = None, progress = None))]
+#[allow(clippy::too_many_arguments)]
+fn collect<'py>(
+    py: Python<'py>,
+    tasks: Vec<(Py<Circuit>, Bound<'py, PyDict>)>,
+    max_shots: u64,
+    max_errors: Option<u64>,
+    decoders: Option<Vec<String>>,
+    save_resume_filepath: Option<std::path::PathBuf>,
+    seed: u64,
+    threads: Option<usize>,
+    progress: Option<Py<PyAny>>,
+) -> PyResult<Vec<Py<PyDict>>> {
+    let decoders = decoders.unwrap_or_else(|| vec!["matching".into()]);
+    let decoders: Result<Vec<DecoderSpec>, String> = decoders.iter().map(|d| d.parse()).collect();
+    let decoders = decoders.map_err(err)?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("sort_keys", true)?;
+    kwargs.set_item("separators", (",", ":"))?;
+    let dumps = py.import("json")?.getattr("dumps")?;
+    let (mut all, mut labels) = (Vec::new(), Vec::new());
+    for (circuit, metadata) in &tasks {
+        let text: String = dumps.call((metadata,), Some(&kwargs))?.extract()?;
+        for decoder in &decoders {
+            all.push(Task {
+                circuit: circuit.get().inner.clone(),
+                decoder: decoder.clone(),
+                metadata: text.clone(),
+            });
+            labels.push(metadata.clone().unbind());
+        }
+    }
+    let options = CollectOptions {
+        max_shots,
+        max_errors,
+        save: save_resume_filepath,
+        seed,
+        threads: threads.unwrap_or_else(all_cores),
+        // Ctrl+C is noticed between two saves.
+        save_every: std::time::Duration::from_secs(2),
+    };
+    let dict = |py: Python<'_>, i: usize, s: &TaskStats| -> PyResult<Py<PyDict>> {
+        let d = PyDict::new(py);
+        d.set_item("json_metadata", labels[i].bind(py))?;
+        d.set_item("decoder", all[i].decoder.to_string())?;
+        d.set_item("shots", s.shots)?;
+        d.set_item("errors", s.errors)?;
+        d.set_item("logical_error_rate", s.rate())?;
+        d.set_item("standard_error", s.standard_error())?;
+        d.set_item("seconds", s.seconds)?;
+        d.set_item("strong_id", all[i].id(seed))?;
+        Ok(d.unbind())
+    };
+    // An exception from Python, on its way through Rust.
+    let mut raised = None;
+    let found = py.detach(|| {
+        rusq_decode::collect::collect(&all, &options, |i, s| {
+            let called = Python::attach(|py| {
+                py.check_signals()?;
+                if let Some(f) = &progress {
+                    f.call1(py, (dict(py, i, s)?,))?;
+                }
+                Ok(())
+            });
+            called.map_err(|e: PyErr| {
+                raised = Some(e);
+                String::new()
+            })
+        })
+    });
+    if let Some(e) = raised {
+        return Err(e);
+    }
+    let found = found.map_err(err)?;
+    found
+        .iter()
+        .enumerate()
+        .map(|(i, s)| dict(py, i, s))
+        .collect()
+}
+
 #[pymodule]
 fn rusq(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Circuit>()?;
@@ -902,5 +998,6 @@ fn rusq(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<BpOsdDecoder>()?;
     m.add_class::<RelayBpDecoder>()?;
     m.add_function(wrap_pyfunction!(estimate, m)?)?;
+    m.add_function(wrap_pyfunction!(collect, m)?)?;
     Ok(())
 }

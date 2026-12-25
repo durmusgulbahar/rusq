@@ -7,6 +7,7 @@ Build and run from the repo root:
 import numpy as np
 import pymatching
 import pytest
+import sinter
 import stim
 
 import rusq
@@ -352,3 +353,76 @@ def test_searches_without_a_result_raise():
         circuit.detector_error_model().shortest_graphlike_error()
     with pytest.raises(ValueError, match="quantization"):
         circuit.likeliest_error_sat_problem(quantization=0)
+
+
+# ------------------------------------------------------------------ experiments
+
+def sweep():
+    tasks = []
+    for d in (3, 5):
+        for p in (0.004, 0.01):
+            c = rusq.Circuit.generated("surface_code:rotated_memory_z", distance=d, rounds=d,
+                                       after_clifford_depolarization=p,
+                                       before_measure_flip_probability=p)
+            tasks.append((c, {"d": d, "p": p, "note": 'a, "b"'}))
+    return tasks
+
+
+def counts(stats):
+    return [(s["shots"], s["errors"]) for s in stats]
+
+
+def test_collect_agrees_with_sinter(tmp_path):
+    tasks, file = sweep(), tmp_path / "x.csv"
+    ours = rusq.collect(tasks, max_shots=200_000, max_errors=2000, decoders=["matching"],
+                        save_resume_filepath=file)
+    assert [s["json_metadata"] for s in ours] == [m for _, m in tasks]
+    # Sinter reads the file, and finds the same counts.
+    read = {s.strong_id: s for s in sinter.read_stats_from_csv_files(file)}
+    assert len(read) == 4
+    for s in ours:
+        r = read[s["strong_id"]]
+        assert (r.shots, r.errors, r.decoder) == (s["shots"], s["errors"], "matching")
+        assert r.json_metadata == s["json_metadata"]
+    # Sampling with Stim and decoding with PyMatching gives the same rates.
+    for (circuit, _), s in zip(tasks, ours):
+        c = stim.Circuit(str(circuit))
+        dets, obs = c.compile_detector_sampler(seed=3).sample(200_000, separate_observables=True)
+        m = pymatching.Matching(c.detector_error_model(decompose_errors=True))
+        rate = (m.decode_batch(dets) != obs).any(axis=1).mean()
+        sigma = np.hypot(s["standard_error"], np.sqrt(rate / 200_000))
+        assert abs(rate - s["logical_error_rate"]) < 5 * sigma
+
+
+def test_collect_resumes_after_an_exception(tmp_path):
+    tasks, file = sweep(), tmp_path / "x.csv"
+    kw = dict(max_shots=10_000, max_errors=300, decoders=["matching", "bposd max_iter=5"], seed=4)
+    whole = rusq.collect(tasks, **kw)
+    assert len(whole) == 8 and whole[1]["decoder"] == "bposd max_iter=5"
+
+    class Stop(Exception):
+        pass
+
+    seen = []
+
+    def stop(stats):
+        seen.append(stats)
+        if len(seen) == 3:
+            raise Stop
+
+    with pytest.raises(Stop):
+        rusq.collect(tasks, progress=stop, save_resume_filepath=file, threads=1, **kw)
+    assert len(sinter.read_stats_from_csv_files(file)) == 3
+    assert counts(rusq.collect(tasks, save_resume_filepath=str(file), **kw)) == counts(whole)
+    assert seen[0]["json_metadata"] == tasks[0][1] and seen[0]["errors"] > 0
+
+
+def test_collect_refuses_bad_arguments():
+    tasks = sweep()[:1]
+    with pytest.raises(ValueError, match="unknown decoder"):
+        rusq.collect(tasks, max_shots=10, decoders=["pymatching"])
+    with pytest.raises(TypeError):
+        rusq.collect([(tasks[0][0], {"d": object()})], max_shots=10)
+    with pytest.raises(TypeError):
+        rusq.collect(tasks)
+    assert rusq.collect([], max_shots=10) == []

@@ -2,10 +2,8 @@
 //! circuits and `.dem` models, with Stim's and PyMatching's command names, flags and
 //! result formats, plus JSON reports for scripts and agents. `rusq help` lists it all.
 
-use rusq_decode::{
-    BpMethod, BpOsd, BpOsdOptions, Decoder, Matching, OsdMethod, RelayBp, RelayOptions,
-    StoppingCriterion, matching_from_dem, matching_from_dem_with_correlations,
-};
+use rusq_decode::collect::{CollectOptions, Task, collect};
+use rusq_decode::{AnyDecoder, Decoder, DecoderSpec};
 use rusq_stab::dem::explain::{explain_errors, search_options};
 use rusq_stab::dem::target_name;
 use rusq_stab::formats::{Format, Layout, ShotWriter, read_shots, rows_to_shots};
@@ -60,6 +58,15 @@ USAGE: rusq <command> [--flag value ...]     (--flag=value works too)
   estimate        Sample, decode and count logical errors of a circuit, batch by batch.
                   Prints JSON. [--in FILE] --shots N [--seed S] [--threads T]
                   [decoder flags]
+  collect         Logical error rates of many circuits and decoders, saved as they come in
+                  and resumed from the file. Prints a line of JSON for each. The file has
+                  sinter's CSV format (`sinter plot --in FILE` draws it).
+                  --max_shots N [--max_errors N] [--save FILE.csv] [--seed 0] [--threads T]
+                  [--decoder LIST], as in \"matching,bposd max_iter=30 osd_order=5\"
+                  Circuits, from files: --in FILE_OR_DIRECTORY (names like d=5,p=0.01.stim
+                  become the metadata); or generated: --code, --task as for `gen`,
+                  --distance LIST --p LIST (every noise parameter of `gen`)
+                  [--rounds R] (a number, d or 3d; default d)
   stats           Prints JSON counts of a circuit (--in FILE) or a model (--dem FILE).
   help            This text.
 
@@ -231,25 +238,7 @@ fn dem_counts(dem: &Dem) -> Result<(usize, usize), String> {
 
 // ------------------------------------------------------------------ decoders
 
-// Cloned once per thread: the size of the variants does not matter.
-#[allow(clippy::large_enum_variant)]
-#[derive(Clone)]
-enum AnyDecoder {
-    Matching(Matching),
-    BpOsd(BpOsd),
-    Relay(RelayBp),
-}
-
-impl Decoder for AnyDecoder {
-    fn decode(&mut self, events: &[usize]) -> Result<u64, String> {
-        match self {
-            AnyDecoder::Matching(d) => Decoder::decode(d, events),
-            AnyDecoder::BpOsd(d) => d.decode(events),
-            AnyDecoder::Relay(d) => d.decode(events),
-        }
-    }
-}
-
+/// Of the commands that decode with one decoder: --decoder and its options.
 const DECODER_FLAGS: &[&str] = &[
     "decoder",
     "max_iter",
@@ -263,80 +252,9 @@ const DECODER_FLAGS: &[&str] = &[
     "gamma0",
 ];
 
-fn decoder_name(a: &Args) -> &str {
-    a.get("decoder").unwrap_or("matching")
-}
-
-/// Matching needs a decomposed model; BP decoders work on the hyperedges.
-fn wants_decomposed(a: &Args) -> bool {
-    decoder_name(a).starts_with("matching")
-}
-
-fn build_decoder(a: &Args, dem: &Dem) -> Result<AnyDecoder, String> {
-    let name = decoder_name(a);
-    let only = |flags: &[&str]| -> Result<(), String> {
-        for f in DECODER_FLAGS {
-            if *f != "decoder" && a.has(f) && !flags.contains(f) {
-                return Err(format!("--{f} does not apply to --decoder {name}"));
-            }
-        }
-        Ok(())
-    };
-    Ok(match name {
-        "matching" | "matching_correlated" => {
-            only(&[])?;
-            let mut m = if name == "matching" {
-                matching_from_dem(dem)?
-            } else {
-                matching_from_dem_with_correlations(dem)?
-            };
-            m.prepare().map_err(|e| e.to_string())?;
-            AnyDecoder::Matching(m)
-        }
-        "bposd" => {
-            only(&["max_iter", "osd_method", "osd_order", "ms_scaling_factor"])?;
-            let d = BpOsdOptions::default();
-            let osd_method = match a.get("osd_method").unwrap_or("osd0") {
-                "osd0" => OsdMethod::Osd0,
-                "osd_cs" => OsdMethod::CombinationSweep,
-                "osd_e" => OsdMethod::Exhaustive,
-                m => return Err(format!("--osd_method: unknown '{m}' (osd0, osd_cs, osd_e)")),
-            };
-            let opts = BpOsdOptions {
-                max_iter: a.num("max_iter", Some(d.max_iter))?,
-                bp_method: BpMethod::MinimumSum,
-                ms_scaling_factor: a.num("ms_scaling_factor", Some(d.ms_scaling_factor))?,
-                osd_method,
-                osd_order: a.num("osd_order", Some(d.osd_order))?,
-                ..d
-            };
-            AnyDecoder::BpOsd(BpOsd::from_dem(dem, opts)?)
-        }
-        "relay" => {
-            only(&[
-                "pre_iter",
-                "num_sets",
-                "set_max_iter",
-                "stop_nconv",
-                "gamma0",
-            ])?;
-            let d = RelayOptions::default();
-            let opts = RelayOptions {
-                pre_iter: a.num("pre_iter", Some(d.pre_iter))?,
-                num_sets: a.num("num_sets", Some(d.num_sets))?,
-                set_max_iter: a.num("set_max_iter", Some(d.set_max_iter))?,
-                stopping: StoppingCriterion::NConv(a.num("stop_nconv", Some(1))?),
-                gamma0: Some(a.num("gamma0", d.gamma0)?),
-                ..d
-            };
-            AnyDecoder::Relay(RelayBp::from_dem(dem, opts)?)
-        }
-        other => {
-            return Err(format!(
-                "unknown decoder '{other}' (matching, matching_correlated, bposd, relay)"
-            ));
-        }
-    })
+fn decoder_spec(a: &Args) -> Result<DecoderSpec, String> {
+    let given = DecoderSpec::option_names().filter_map(|o| Some((o.into(), a.get(o)?.into())));
+    DecoderSpec::new(a.get("decoder").unwrap_or("matching"), given.collect())
 }
 
 /// Decodes `events` (one list of fired detectors per shot) on `threads` threads, in order.
@@ -384,6 +302,7 @@ fn run(a: &Args) -> Result<Value, String> {
         "convert" => cmd_convert(a),
         "predict" | "count_mistakes" => cmd_predict(a),
         "estimate" => cmd_estimate(a),
+        "collect" => cmd_collect(a),
         "stats" => cmd_stats(a),
         other => Err(format!("unknown command '{other}' (see `rusq help`)")),
     }
@@ -777,7 +696,8 @@ fn cmd_predict(a: &Args) -> Result<Value, String> {
         .iter()
         .map(|s| (0..nd).filter(|&d| s[d]).collect())
         .collect();
-    let decoder = build_decoder(a, &dem)?;
+    let spec = decoder_spec(a)?;
+    let decoder = spec.for_dem(&dem)?;
     let t = Instant::now();
     let predictions = decode_all(&decoder, &events, a.threads()?)?;
     let seconds = t.elapsed().as_secs_f64();
@@ -793,7 +713,7 @@ fn cmd_predict(a: &Args) -> Result<Value, String> {
             w.write_shot(&bits).map_err(io)?;
         }
         w.finish().map_err(io)?;
-        return Ok(json!({"shots": shots.len(), "decoder": decoder_name(a), "seconds": seconds}));
+        return Ok(json!({"shots": shots.len(), "decoder": spec.name(), "seconds": seconds}));
     }
     let actual: Vec<u64> = if let Some(p) = a.get("obs_in") {
         let obs = read_shots(
@@ -823,7 +743,7 @@ fn cmd_predict(a: &Args) -> Result<Value, String> {
     writeln!(out, "{mistakes} / {}", predictions.len()).map_err(io)?;
     out.flush().map_err(io)?;
     Ok(
-        json!({"shots": predictions.len(), "mistakes": mistakes, "decoder": decoder_name(a),
+        json!({"shots": predictions.len(), "mistakes": mistakes, "decoder": spec.name(),
               "seconds": seconds}),
     )
 }
@@ -834,13 +754,9 @@ fn cmd_estimate(a: &Args) -> Result<Value, String> {
     a.allow(&known)?;
     let circuit = read_circuit(a.get("in"))?;
     let (shots, seed, threads) = (a.num::<usize>("shots", None)?, a.seed()?, a.threads()?);
-    let opts = DemOptions {
-        decompose_errors: wants_decomposed(a),
-        ..DemOptions::default()
-    };
+    let spec = decoder_spec(a)?;
     let t = Instant::now();
-    let dem = detector_error_model(&circuit, &opts)?;
-    let decoder = build_decoder(a, &dem)?;
+    let decoder = spec.for_circuit(&circuit)?;
     let setup = t.elapsed().as_secs_f64();
     let errors =
         rusq_decode::sample_and_count_logical_errors(&decoder, &circuit, shots, seed, threads)?;
@@ -850,7 +766,7 @@ fn cmd_estimate(a: &Args) -> Result<Value, String> {
         "errors": errors,
         "logical_error_rate": rate,
         "standard_error": (rate * (1.0 - rate) / shots.max(1) as f64).sqrt(),
-        "decoder": decoder_name(a),
+        "decoder": spec.name(),
         "seed": seed,
         "threads": threads,
         "setup_seconds": setup,
@@ -859,6 +775,155 @@ fn cmd_estimate(a: &Args) -> Result<Value, String> {
     });
     println!("{report}");
     Ok(Value::Null)
+}
+
+/// A comma-separated list.
+fn list<T: std::str::FromStr>(name: &str, text: &str) -> Result<Vec<T>, String> {
+    let item = |s: &str| {
+        let bad = |_| format!("--{name}: '{s}' is not a valid value");
+        s.trim().parse().map_err(bad)
+    };
+    text.split(',').map(item).collect()
+}
+
+/// `d=5,p=0.01.stim` -> {"d": 5, "p": 0.01}; other names -> {"path": name}. Like sinter.
+fn metadata_from_name(path: &std::path::Path) -> Value {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let pair = |s: &str| {
+        let (k, v) = s.split_once('=')?;
+        let v = match (v.parse::<i64>(), v.parse::<f64>()) {
+            (Ok(i), _) => json!(i),
+            (_, Ok(x)) if x.is_finite() => json!(x),
+            _ => json!(v),
+        };
+        Some((k.to_string(), v))
+    };
+    let pairs: Option<serde_json::Map<String, Value>> = name.split(',').map(pair).collect();
+    pairs.map_or_else(|| json!({"path": path.to_string_lossy()}), Value::Object)
+}
+
+/// The circuits of `rusq collect`, each with its metadata.
+fn circuits_to_collect(a: &Args) -> Result<Vec<(Circuit, Value)>, String> {
+    let mut out = Vec::new();
+    if let Some(path) = a.get("in") {
+        for f in ["code", "task", "distance", "rounds", "p"] {
+            if a.has(f) {
+                return Err(format!("--{f} is for generated circuits, not for --in"));
+            }
+        }
+        let mut paths = vec![std::path::PathBuf::from(path)];
+        if paths[0].is_dir() {
+            let io = |e: std::io::Error| format!("{path}: {e}");
+            let entries = std::fs::read_dir(path).map_err(io)?;
+            let entries: Result<Vec<_>, _> = entries.map(|e| e.map(|e| e.path())).collect();
+            paths = entries.map_err(io)?;
+            paths.retain(|p| p.extension().is_some_and(|e| e == "stim"));
+            paths.sort();
+            if paths.is_empty() {
+                return Err(format!("{path}: no .stim files"));
+            }
+        }
+        for p in paths {
+            let circuit = read_circuit(Some(&p.to_string_lossy()))?;
+            out.push((circuit, metadata_from_name(&p)));
+        }
+        return Ok(out);
+    }
+    let (code, task): (String, String) = (a.num("code", None)?, a.num("task", None)?);
+    let name = format!("{code}:{task}");
+    let rounds = a.get("rounds").unwrap_or("d");
+    for d in list::<u32>("distance", &a.num::<String>("distance", None)?)? {
+        let bad = |_| format!("--rounds: '{rounds}' is not a number, d or a multiple like 3d");
+        let r = match rounds.strip_suffix('d') {
+            Some("") => d as u64,
+            Some(k) => k.parse::<u64>().map_err(bad)?.saturating_mul(d as u64),
+            None => rounds.parse().map_err(bad)?,
+        };
+        for p in list::<f64>("p", &a.num::<String>("p", None)?)? {
+            let noise = Noise {
+                after_clifford_depolarization: p,
+                before_round_data_depolarization: p,
+                before_measure_flip_probability: p,
+                after_reset_flip_probability: p,
+            };
+            let circuit = generate(&name, d, r, noise)?;
+            let metadata = json!({"code": name, "d": d, "r": r, "p": p});
+            out.push((circuit, metadata));
+        }
+    }
+    Ok(out)
+}
+
+fn cmd_collect(a: &Args) -> Result<Value, String> {
+    a.allow(&[
+        "in",
+        "code",
+        "task",
+        "distance",
+        "rounds",
+        "p",
+        "decoder",
+        "max_shots",
+        "max_errors",
+        "save",
+        "seed",
+        "threads",
+    ])?;
+    let mut tasks = Vec::new();
+    let mut labels = Vec::new();
+    let decoders: Vec<DecoderSpec> = a
+        .get("decoder")
+        .unwrap_or("matching")
+        .split(',')
+        .map(str::parse)
+        .collect::<Result<_, _>>()?;
+    for (circuit, metadata) in circuits_to_collect(a)? {
+        for decoder in &decoders {
+            tasks.push(Task {
+                circuit: circuit.clone(),
+                decoder: decoder.clone(),
+                metadata: metadata.to_string(),
+            });
+            labels.push(metadata.clone());
+        }
+    }
+    let options = CollectOptions {
+        max_shots: a.num("max_shots", None)?,
+        max_errors: a
+            .get("max_errors")
+            .map(|_| a.num("max_errors", None))
+            .transpose()?,
+        save: a.get("save").map(Into::into),
+        seed: a.num("seed", Some(0))?,
+        threads: a.threads()?,
+        ..CollectOptions::default()
+    };
+    let t = Instant::now();
+    let count = tasks.len();
+    let found = collect(&tasks, &options, |i, s| {
+        let (n, metadata, decoder) = (i + 1, &tasks[i].metadata, &tasks[i].decoder);
+        let (shots, errors) = (s.shots, s.errors);
+        eprintln!("[{n}/{count}] {metadata} {decoder}: {errors} errors in {shots} shots");
+        Ok(())
+    })?;
+    let mut out = output(None)?;
+    for ((task, metadata), s) in tasks.iter().zip(labels).zip(&found) {
+        let line = json!({
+            "metadata": metadata,
+            "decoder": task.decoder.to_string(),
+            "shots": s.shots,
+            "errors": s.errors,
+            "logical_error_rate": s.rate(),
+            "standard_error": s.standard_error(),
+            "seconds": s.seconds,
+        });
+        writeln!(out, "{line}").map_err(io)?;
+    }
+    out.flush().map_err(io)?;
+    Ok(
+        json!({"tasks": count, "seed": options.seed, "threads": options.threads,
+              "seconds": t.elapsed().as_secs_f64()}),
+    )
 }
 
 fn main() {

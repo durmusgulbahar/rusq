@@ -60,6 +60,8 @@ rusq analyze_errors --in c.stim --decompose_errors --out c.dem
 rusq detect --in c.stim --shots 100000 --seed 1 --out d.b8 --out_format b8 --obs_out o.b8 --obs_out_format b8
 rusq count_mistakes --dem c.dem --in d.b8 --in_format b8 --obs_in o.b8 --obs_in_format b8
 rusq estimate --in c.stim --shots 1000000 --seed 1     # sample + decode, prints JSON
+rusq collect --code surface_code --task rotated_memory_z --distance 3,5,7 --p 0.002,0.005,0.008 \
+    --max_shots 10000000 --max_errors 1000 --save results.csv    # a sweep; run again to resume
 rusq distance --in c.stim            # the smallest unnoticed logical error, prints JSON
 rusq explain_errors --in c.stim      # which faults in the circuit cause each error
 ```

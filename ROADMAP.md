@@ -77,7 +77,7 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
   - [x] BP+OSD (port of `ldpc`) and Relay-BP (port of IBM's `relay-bp`)
   - [ ] Lookup table, Union-Find
 - [x] Analysis: shortest graphlike error, search for undetectable logical errors, maxSAT export, explaining errors
-- [ ] Experiment runner: sweep `p` and `d`, stop after enough errors, write results to a file and resume
+- [x] Experiment runner: sweep `p` and `d`, stop after enough errors, write results to a file and resume
 - [ ] Diagrams of `.stim` circuits
 - [ ] Port the `mwpm.jsx` visualizer into `examples/` or a docs site
 
@@ -105,7 +105,7 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
 - [ ] `PauliString` and `Tableau` in Python
 - [ ] Python bindings of the circuit layer
 - [ ] `rusq` facade crate re-exporting all sub-crates
-- [x] Command line for the QEC layer: `rusq gen`, `sample`, `detect`, `analyze_errors`, `explain_errors`, `distance`, `convert`, `predict`, `count_mistakes`, `estimate`, `stats`
+- [x] Command line for the QEC layer: `rusq gen`, `sample`, `detect`, `analyze_errors`, `explain_errors`, `distance`, `convert`, `predict`, `count_mistakes`, `estimate`, `collect`, `stats`
 - [ ] User guide: from a circuit to a logical error rate; tutorials
 - [ ] A new name: `rusq` is taken on crates.io (the author picks it)
 - [ ] Publish to crates.io and PyPI once mature: see the criteria in [docs/reports/cargo-crate-open-source-roadmap.md](docs/reports/cargo-crate-open-source-roadmap.md)

@@ -755,3 +755,126 @@ fn explain_errors_and_distance_match_the_library() {
     let (success, _, err) = rusq(&["distance"], b"M(0.1) 0\nDETECTOR rec[-1]");
     assert!(!success && err.contains("no "), "{err}");
 }
+
+const SWEEP: &[&str] = &[
+    "collect",
+    "--code",
+    "surface_code",
+    "--task",
+    "rotated_memory_x",
+    "--distance",
+    "3,5",
+    "--rounds",
+    "2d",
+    "--p",
+    "0.003,0.01",
+    "--decoder",
+    "matching,bposd max_iter=5",
+    "--max_shots",
+    "60000",
+    "--max_errors",
+    "500",
+];
+
+/// (metadata, decoder, shots, errors) of each line `rusq collect` prints.
+fn collected(out: &[u8]) -> Vec<(String, String, u64, u64)> {
+    let lines = std::str::from_utf8(out).unwrap().lines();
+    lines
+        .map(|l| {
+            let v: Value = serde_json::from_str(l).unwrap();
+            let decoder = v["decoder"].as_str().unwrap().to_string();
+            let n = |k: &str| v[k].as_u64().unwrap();
+            (v["metadata"].to_string(), decoder, n("shots"), n("errors"))
+        })
+        .collect()
+}
+
+#[test]
+fn collect_sweeps_and_survives_being_killed() {
+    let whole = collected(&ok(SWEEP, b""));
+    assert_eq!(whole.len(), 8);
+    assert_eq!(whole[1].1, "bposd max_iter=5");
+    let first = r#"{"code":"surface_code:rotated_memory_x","d":3,"p":0.003,"r":6}"#;
+    assert_eq!(whole[0].0, first);
+    assert!(whole.iter().all(|w| w.3 >= 500 || w.2 == 60_416));
+
+    let file = tmp("sweep.csv");
+    let _ = std::fs::remove_file(&file);
+    let args = [SWEEP, &["--save", &file, "--threads", "2"]].concat();
+    let mut killed = 0;
+    for ms in [30, 60, 90, 120] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rusq"))
+            .args(&args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        killed += child.try_wait().unwrap().is_none() as u32;
+        let _ = child.kill();
+        child.wait().unwrap();
+    }
+    assert!(killed > 0);
+    assert_eq!(collected(&ok(&args, b"")), whole);
+    let stats = rusq_decode::collect::read_stats(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let mut saved: Vec<_> = stats.values().map(|s| (s.shots, s.errors)).collect();
+    let mut expected: Vec<_> = whole.iter().map(|w| (w.2, w.3)).collect();
+    saved.sort();
+    expected.sort();
+    assert_eq!(saved, expected);
+}
+
+#[test]
+fn collect_reads_circuits_from_files() {
+    let dir = tmp("circuits");
+    std::fs::create_dir_all(&dir).unwrap();
+    let circuit = "X_ERROR(0.1) 0\nM 0\nDETECTOR rec[-1]\nOBSERVABLE_INCLUDE(0) rec[-1]\n\
+                   X_ERROR(0.25) 1\nM 1\nOBSERVABLE_INCLUDE(0) rec[-1]";
+    for name in ["d=3,p=0.01,b=X.stim", "plain.stim", "notes.txt"] {
+        std::fs::write(format!("{dir}/{name}"), circuit).unwrap();
+    }
+    let found = collected(&ok(
+        &["collect", "--in", &dir, "--max_shots", "100000"],
+        b"",
+    ));
+    let metadata: Vec<&str> = found.iter().map(|f| f.0.as_str()).collect();
+    let plain = json_path(&format!("{dir}/plain.stim"));
+    assert_eq!(metadata, [r#"{"b":"X","d":3,"p":0.01}"#, &plain]);
+    // The detector gives the first error away, the second one is not seen: 25% errors.
+    for (_, _, shots, errors) in &found {
+        assert!((*errors as f64 / *shots as f64 - 0.25).abs() < 0.01);
+    }
+    let one = format!("{dir}/plain.stim");
+    let one = collected(&ok(
+        &["collect", "--in", &one, "--max_shots", "100000"],
+        b"",
+    ));
+    assert_eq!(one[..], found[1..]);
+
+    for (args, message) in [
+        (vec!["--in", &dir], "--max_shots is required"),
+        (
+            vec!["--in", &dir, "--max_shots", "9", "--p", "0.1"],
+            "--p is for generated",
+        ),
+        (
+            vec!["--in", "/no/such.stim", "--max_shots", "9"],
+            "/no/such.stim",
+        ),
+        (
+            vec!["--in", &dir, "--max_shots", "9", "--decoder", "x"],
+            "unknown decoder",
+        ),
+        (vec!["--max_shots", "9"], "--code is required"),
+    ] {
+        let (success, _, err) = rusq(&[&["collect"], &args[..]].concat(), b"");
+        assert!(!success && err.contains(message), "{err}");
+    }
+    let bad = SWEEP.iter().map(|a| if *a == "2d" { "2x" } else { *a });
+    let (success, _, err) = rusq(&bad.collect::<Vec<_>>(), b"");
+    assert!(!success && err.contains("--rounds: '2x'"), "{err}");
+}
+
+fn json_path(path: &str) -> String {
+    serde_json::json!({ "path": path }).to_string()
+}

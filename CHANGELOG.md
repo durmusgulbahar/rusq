@@ -61,6 +61,12 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   `search_for_undetectable_logical_errors`), the distance as a maxSAT problem, and
   `explain_errors`: where in a circuit each error comes from. In Rust, Python and as
   `rusq explain_errors` and `rusq distance`.
+- Experiment runner: `rusq collect`, `rusq.collect` in Python and
+  `rusq_decode::collect`. Many circuits and decoders, stops at a number of shots or
+  errors, saves to a CSV file in sinter's format and resumes from it. The counts do not
+  depend on the number of threads or on interruptions.
+- `rusq_decode::DecoderSpec`: any decoder by name with options
+  (`"bposd max_iter=30 osd_order=5"`).
 
 ### Changed
 - `rust_matching` updated to `3c08040`: matching is 12-17% faster at high noise

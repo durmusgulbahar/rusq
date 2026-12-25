@@ -7,6 +7,9 @@
 //!   hyperedge DEMs, a port of the `ldpc` package.
 //! - [`RelayBp`]: Relay-BP (memory BP ensembles) for qLDPC codes, a port of IBM's
 //!   `relay-bp`.
+//! - [`DecoderSpec`]: any of them by name.
+//! - [`collect`](collect::collect): logical error rates of many circuits and decoders,
+//!   saved to a file and resumable.
 //!
 //! A decoder turns the detectors that fired in one shot into a prediction of which
 //! logical observables flipped. See `docs/research/2026-12-16-stim-qiskit-rusq.md`, step 5.
@@ -29,13 +32,16 @@
 //! ```
 
 pub mod bposd;
+pub mod collect;
 pub mod relay;
+pub mod spec;
 
 pub use bposd::{BpMethod, BpOsd, BpOsdOptions, BpSchedule, DemMatrices, OsdMethod};
 pub use relay::{RelayBp, RelayOptions, StoppingCriterion};
 use rusq_stab::{BATCH_SHOTS, Circuit, DetectorSamples, sample_detectors_range};
 pub use rust_matching as matching;
 pub use rust_matching::{Matching, MergeStrategy};
+pub use spec::{AnyDecoder, DecoderSpec};
 
 /// A decoder: detection events of one shot in, predicted observable flips out.
 pub trait Decoder {
