@@ -1,5 +1,9 @@
+mod native;
+
+pub use native::{NativeGates, TwoQubitGate, for_device};
+
 use rusq_core::{Gate, ParameterExpr, QuantumCircuit, Register, RusqError, VirtualQubit};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::convert::Infallible;
 
 // ─── CouplingMap ──────────────────────────────────────────────────────────
@@ -7,16 +11,17 @@ use std::convert::Infallible;
 /// Describes which pairs of physical qubits can directly execute 2-qubit gates.
 ///
 /// Edges are bidirectional: `add_edge(a, b)` makes both `(a,b)` and `(b,a)` valid.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CouplingMap {
     pub num_qubits: usize,
-    adjacency: Vec<HashSet<usize>>,
+    adjacency: Vec<BTreeSet<usize>>,
 }
 
 impl CouplingMap {
     pub fn new(num_qubits: usize) -> Self {
         Self {
             num_qubits,
-            adjacency: vec![HashSet::new(); num_qubits],
+            adjacency: vec![BTreeSet::new(); num_qubits],
         }
     }
 
@@ -41,9 +46,7 @@ impl CouplingMap {
 
     /// Sorted list of physical neighbors of `q`.
     pub fn neighbors(&self, q: usize) -> Vec<usize> {
-        let mut ns: Vec<usize> = self.adjacency[q].iter().copied().collect();
-        ns.sort();
-        ns
+        self.adjacency[q].iter().copied().collect()
     }
 
     /// BFS shortest path from `from` to `to`.
@@ -214,8 +217,8 @@ impl TranspilerPass for TrivialLayout {
 /// The output is a physical circuit: one register `q` with one qubit per
 /// coupling-map node, and measurements remapped to wherever each qubit ended up.
 ///
-/// Limitation: gates on three or more qubits (`CCX`, `cswap`, …) are remapped but not
-/// routed — decompose them first if the hardware has no such interaction.
+/// Gates on three or more qubits (`CCX`, `cswap`, …) are an error: translate them into gates
+/// on two qubits first, with [`NativeGates`]. ([`for_device`] does all of it.)
 pub struct BasicSwapRouter {
     pub coupling_map: CouplingMap,
 }
@@ -300,6 +303,12 @@ impl BasicSwapRouter {
             _ => {
                 let swaps = match gate.qubits().as_slice() {
                     &[a, b] if gate.is_unitary() => self.make_adjacent(a, b, layout, out)?,
+                    [_, _, _, ..] if gate.is_unitary() => {
+                        let name = gate.name();
+                        return Err(RusqError::UnsupportedGate(format!(
+                            "{name} (route after NativeGates)"
+                        )));
+                    }
                     _ => Vec::new(),
                 };
                 let to_physical = |q: VirtualQubit| VirtualQubit(layout.v_to_p[q.0]);
@@ -611,20 +620,28 @@ mod tests {
     }
 
     #[test]
-    fn test_router_keeps_parameters_and_leaves_larger_gates() {
+    fn test_router_keeps_parameters_and_refuses_larger_gates() {
         let theta = rusq_core::Parameter::new("theta");
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 3);
         qc.barrier_qubits(vec![0, 2]);
         qc.rzz(0, 2, theta.clone() * 2.0);
-        qc.cswap(0, 1, 2);
         let routed = BasicSwapRouter {
             coupling_map: CouplingMap::linear(3),
         }
         .run(qc)
         .unwrap();
         let names: Vec<String> = routed.instructions.iter().map(|g| g.name()).collect();
-        assert_eq!(names, ["barrier", "swap", "rzz", "cswap"]);
+        assert_eq!(names, ["barrier", "swap", "rzz"]);
         assert_eq!(routed.parameters(), [theta]);
+
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 3);
+        qc.cswap(0, 1, 2);
+        let router = BasicSwapRouter {
+            coupling_map: CouplingMap::linear(3),
+        };
+        let error = router.run(qc).unwrap_err();
+        assert!(matches!(error, RusqError::UnsupportedGate(_)), "{error}");
     }
 }

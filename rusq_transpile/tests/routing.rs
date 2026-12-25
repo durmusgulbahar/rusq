@@ -176,3 +176,14 @@ fn circuits_that_cannot_be_routed_are_errors() {
     let e = error(qc, halves);
     assert!(matches!(e, RusqError::NotConnected(1, 2)), "{e}");
 }
+
+#[test]
+fn routing_gives_the_same_circuit_every_time() {
+    let mut qc = QuantumCircuit::new();
+    qc.add_register("q", 25);
+    (0..12).for_each(|k| qc.cx(k, 24 - k));
+    // A new map each time: with a hash set each would have another order.
+    let route = || format!("{:?}", route(&qc, CouplingMap::grid(5, 5)).instructions);
+    let first = route();
+    assert!((0..10).all(|_| route() == first));
+}

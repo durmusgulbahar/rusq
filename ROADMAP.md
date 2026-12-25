@@ -44,13 +44,13 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
 - [x] Consistent `RZ` convention (standard `diag(e^{-iθ/2}, e^{iθ/2})` in both simulators)
 - [x] Shot sampling fast path for terminal-measurement circuits (~500–1600× at 12–16 qubits)
 - [x] IBM provider ported to quantum.cloud.ibm.com (IAM + Service-CRN), bit order fixed, registers merged
-- [ ] **IBM provider: verify against a live account** (results format, `default_shots`)
-- [ ] IBM hardware requires ISA circuits → basis-gate translation (see Phase 5)
+- [ ] **IBM provider: verify against a live account** (needs the author's account)
+- [x] IBM provider translates circuits for the device (ISA circuits), checked with `qiskit-ibm-runtime`
 - [x] Simulators, transpiler passes and the local provider return `Result` instead of panicking on invalid circuits, unbound parameters or too many qubits
 - [x] QASM backend: `RusqError` instead of `Result<_, String>`
 - [x] One definition of each gate (`Gate::unitary`) and one kernel for both simulators
 - [ ] Document the depolarizing convention (Rusq: X/Y/Z each p/3; Qiskit: p/4 incl. identity) and offer both
-- [ ] Router: route `CCX` (or decompose it first)
+- [x] Router refuses gates on three or more qubits; `for_device` decomposes them first
 
 ## Phase 2 — API completeness
 
@@ -94,9 +94,11 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
 
 ## Phase 5 — Transpiler & hardware
 
-- [ ] Basis-gate decomposition (e.g. IBM `{rz, sx, x, cx/ecr}`)
-- [ ] SABRE layout & routing (replacing `BasicSwapRouter`)
-- [ ] 1-qubit gate resynthesis, commutation-aware cancellation
+- [x] Basis-gate decomposition: `{rz, sx, x}` with `cz` or `cx`, any gate, any number of controls, symbolic angles
+- [x] 1-qubit gate resynthesis
+- [ ] SABRE layout & routing (replacing `BasicSwapRouter`): most of the extra two-qubit gates against Qiskit come from routing
+- [ ] 2-qubit block resynthesis, commutation-aware cancellation, cheaper gates with many controls
+- [ ] IBM's fractional gates (`rx`, `rzz`); avoiding qubits and connections with high errors
 - [ ] IBM provider: integration test behind a feature flag + env var token, async (`tokio`) variant
 - [ ] Additional providers (IonQ, AWS Braket) behind cargo features
 

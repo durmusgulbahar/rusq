@@ -85,6 +85,11 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   `pow`, inputs, `if` / `else`, the gates of `qelib1.inc` and `stdgates.inc`. Errors name
   the line. Programs from outside are safe to read: no files are opened, and small programs
   that would expand to huge circuits are refused.
+- `rusq_transpile::for_device` and the pass `NativeGates`: any circuit in the gates of a
+  device (RZ, SX, X and CZ or CX), on its connections. Angles can stay symbolic.
+- `IbmQuantumProvider` reads the configuration of the device and translates circuits for it.
+  Noise channels and free parameters are errors; instances in Frankfurt (`eu-de`) work.
+- `rusq_qasm::DeviceQasm3Generator` writes qubits of a device (`$3`); `parse` reads them.
 
 ### Changed
 - **Breaking:** what cannot be run is an error (`RusqError`) and no longer a panic:
@@ -95,6 +100,9 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 - The simulators refuse circuits that need more than 4 GiB (`RUSQ_MAX_MEMORY_GIB`), as the
   QEC layer does. Before, 40 qubits ended the process.
 - Grover's search works for any number of qubits (was 1 to 3).
+- **Breaking:** `BasicSwapRouter` refuses gates on three or more qubits; before, it left them
+  on qubits that may not be connected. `for_device` splits them first.
+- IBM jobs carry the number of shots in the PUB, as in IBM's Sampler guide.
 - **Breaking:** `Gate` and `ParameterExpr` have new variants, and the simulators' gate
   kernels are one now: the density-matrix simulator is 2-5x faster on most single-qubit
   gates, the statevector simulator about as fast as before (Hadamard gates 2.6x faster,
@@ -107,6 +115,8 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   bit-identical results.
 
 ### Fixed
+- OpenQASM export wrote conditions as `c[0] == 1`, which Qiskit refuses; now `c[0] == true`.
+- Routing gave another circuit in each run (it followed the order of a hash set).
 - `qft` and `inverse_qft` overflowed from 65 qubits on, `optimal_iterations` from 64.
 - OpenQASM export wrote angles with 10 decimals; they are now exact.
 - OpenQASM export accepted registers and parameters with the name of a gate (`p`, `sx`,

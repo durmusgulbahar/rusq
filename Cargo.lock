@@ -938,6 +938,7 @@ dependencies = [
  "rusq_core",
  "rusq_qasm",
  "rusq_sim",
+ "rusq_transpile",
  "serde",
  "serde_json",
  "thiserror",
@@ -981,6 +982,8 @@ dependencies = [
 name = "rusq_transpile"
 version = "0.1.0"
 dependencies = [
+ "num-complex",
+ "rand",
  "rusq_algorithms",
  "rusq_core",
  "rusq_sim",

@@ -1,11 +1,11 @@
-//! OpenQASM: writing version 3 ([`OpenQasm3Generator`]), reading versions 2 and 3
-//! ([`parse()`]).
+//! OpenQASM: writing version 3 ([`OpenQasm3Generator`], [`DeviceQasm3Generator`]), reading
+//! versions 2 and 3 ([`parse()`]).
 
 mod parse;
 
 pub use parse::parse;
 
-use rusq_core::{Gate, QuantumCircuit, RusqError};
+use rusq_core::{Gate, QuantumCircuit, Register, RusqError};
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -20,12 +20,36 @@ pub struct OpenQasm3Generator;
 impl QuantumBackend for OpenQasm3Generator {
     fn generate(&self, circuit: &QuantumCircuit) -> Result<String, RusqError> {
         circuit.validate()?;
-        write_program(circuit).map_err(RusqError::OpenQasm)
+        check_names(circuit)
+            .and_then(|()| write_program(circuit))
+            .map_err(RusqError::OpenQasm)
     }
 }
 
+/// Writes a circuit for a device: instead of registers of qubits it has `$3`, which is
+/// qubit 3 of the device.
+pub struct DeviceQasm3Generator;
+
+impl QuantumBackend for DeviceQasm3Generator {
+    fn generate(&self, circuit: &QuantumCircuit) -> Result<String, RusqError> {
+        circuit.validate()?;
+        let mut circuit = circuit.clone();
+        circuit.registers.clear();
+        check_names(&circuit).map_err(RusqError::OpenQasm)?;
+        circuit.registers.push(Register {
+            name: DEVICE.into(),
+            size: circuit.num_qubits,
+            offset: 0,
+        });
+        write_program(&circuit).map_err(RusqError::OpenQasm)
+    }
+}
+
+/// The name of the register that stands for the qubits of a device. No other register can
+/// have it, see `check_names`.
+const DEVICE: &str = "$";
+
 fn write_program(circuit: &QuantumCircuit) -> Result<String, String> {
-    check_names(circuit)?;
     let mut code = String::new();
 
     writeln!(&mut code, "OPENQASM 3.0;\ninclude \"stdgates.inc\";\n").unwrap();
@@ -42,7 +66,7 @@ fn write_program(circuit: &QuantumCircuit) -> Result<String, String> {
             writeln!(&mut code, "qubit[{}] q;", circuit.num_qubits).unwrap();
         }
     } else {
-        for reg in &circuit.registers {
+        for reg in circuit.registers.iter().filter(|r| r.name != DEVICE) {
             writeln!(&mut code, "qubit[{}] {};", reg.size, reg.name).unwrap();
         }
     }
@@ -242,7 +266,10 @@ fn resolve_qubit(index: usize, circuit: &QuantumCircuit) -> Result<String, Strin
         .registers
         .iter()
         .find(|reg| (reg.offset..reg.offset + reg.size).contains(&index))
-        .map(|reg| format!("{}[{}]", reg.name, index - reg.offset))
+        .map(|reg| match reg.name.as_str() {
+            DEVICE => format!("${index}"),
+            name => format!("{name}[{}]", index - reg.offset),
+        })
         .ok_or_else(|| {
             format!(
                 "qubit index {index} is outside every register (circuit has {} qubits)",
@@ -379,7 +406,8 @@ fn translate_gate(gate: &Gate, level: usize, ctx: &QuantumCircuit) -> Result<Str
             then_branch,
         } => {
             let bit_idx = (condition.0).0;
-            let val = if condition.1 { 1 } else { 0 };
+            // `true` and not `1`: Qiskit compares a bit only with a `bool`.
+            let val = condition.1;
             let mut block = format!(
                 "{}if ({} == {}) {{\n",
                 prefix,
@@ -509,7 +537,7 @@ mod tests {
         qc.measure(q, c);
         qc.if_true(c, inner);
         let out = emit(&qc);
-        assert!(out.contains("if (c[0] == 1) {\n    x q[0];\n}"), "{out}");
+        assert!(out.contains("if (c[0] == true) {\n    x q[0];\n}"), "{out}");
     }
 
     #[test]
@@ -655,5 +683,49 @@ mod tests {
             let error = OpenQasm3Generator.generate(&qc).unwrap_err();
             assert_eq!(error.to_string(), qc.validate().unwrap_err().to_string());
         }
+    }
+
+    #[test]
+    fn qubits_of_a_device() {
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("a", 2);
+        qc.add_register("b", 11);
+        qc.add_classical_register("c", 2);
+        qc.sx(1);
+        qc.cz(12, 0);
+        qc.barrier_qubits(vec![0, 12]);
+        qc.measure(12, 1);
+        let mut body = QuantumCircuit::new();
+        body.add_register("q", 13);
+        body.x(3);
+        qc.if_true(1, body);
+        let out = DeviceQasm3Generator.generate(&qc).unwrap();
+        let expected = "bit[2] c;
+
+sx $1;
+cz $12, $0;
+barrier $0, $12;
+c[1] = measure $12;
+if (c[1] == true) {
+    x $3;
+}
+";
+        assert!(out.ends_with(expected), "{out}");
+        assert!(!out.contains("qubit"), "{out}");
+
+        let read = crate::parse(&out).unwrap();
+        assert_eq!(read.num_qubits, 13);
+        assert_eq!(
+            format!("{:?}", read.instructions),
+            format!("{:?}", qc.instructions)
+        );
+
+        // Only the device has this name.
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("$", 1);
+        assert!(OpenQasm3Generator.generate(&qc).is_err());
+        assert!(DeviceQasm3Generator.generate(&qc).is_ok());
+        qc.x(7);
+        assert!(DeviceQasm3Generator.generate(&qc).is_err());
     }
 }

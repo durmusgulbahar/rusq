@@ -667,7 +667,8 @@ impl Parser {
                 let name = self.new_name()?;
                 self.declare(name.clone(), size, word == "qubit")?;
                 if word == "bit" && self.skip("=") {
-                    let bits = self.wires_of(&name, false)?;
+                    let (first, size) = self.wires_of(&name, false)?;
+                    let bits = first..first + size.unwrap_or(1);
                     return self.measurement_into(bits);
                 }
                 self.expect(";")?;
@@ -756,6 +757,11 @@ impl Parser {
 
     fn declare(&mut self, name: String, size: Option<usize>, qubits: bool) -> Result<(), String> {
         let n = size.unwrap_or(1);
+        if qubits && self.qubits.is_empty() && self.circuit.num_qubits > 0 {
+            return Err(format!(
+                "the register '{name}' in a program with qubits like '$0'"
+            ));
+        }
         let (registers, before) = match qubits {
             true => (&mut self.qubits, self.circuit.num_qubits),
             false => (&mut self.bits, self.circuit.num_bits),
@@ -915,9 +921,8 @@ impl Parser {
     /// (or a part of one) and not a single wire.
     fn operand(&mut self, qubits: bool) -> Result<(Range<usize>, bool), String> {
         let name = self.name()?;
-        let all = self.wires_of(&name, qubits)?;
-        let registers = if qubits { &self.qubits } else { &self.bits };
-        let size = registers[&name].1;
+        let (first, size) = self.wires_of(&name, qubits)?;
+        let all = first..first + size.unwrap_or(1);
         if !self.skip("[") {
             return Ok((all, size.is_some()));
         }
@@ -934,12 +939,26 @@ impl Parser {
         Ok((all.start + first..all.start + first + 1, false))
     }
 
-    fn wires_of(&mut self, name: &str, qubits: bool) -> Result<Range<usize>, String> {
+    /// The first qubit or bit with this name, and the size if it is a register.
+    fn wires_of(&mut self, name: &str, qubits: bool) -> Result<(usize, Option<usize>), String> {
+        if let Some(number) = name.strip_prefix('$').filter(|_| qubits && !self.version_2) {
+            return Ok((self.hardware_qubit(number)?, None));
+        }
         let registers = if qubits { &self.qubits } else { &self.bits };
         let what = if qubits { "qubit" } else { "bit" };
         let found = registers.get(name).copied();
-        let (first, size) = found.ok_or(format!("there is no {what} register '{name}'"))?;
-        Ok(first..first + size.unwrap_or(1))
+        found.ok_or(format!("there is no {what} register '{name}'"))
+    }
+
+    /// `$3` is qubit 3 of a device. Such a program has no registers of qubits.
+    fn hardware_qubit(&mut self, number: &str) -> Result<usize, String> {
+        let known = number.parse().ok().filter(|k| *k < MAX_WIRES);
+        let k: usize = known.ok_or(format!("'${number}' is not a qubit"))?;
+        if !self.qubits.is_empty() {
+            return Err(format!("'${number}' in a program with registers of qubits"));
+        }
+        self.circuit.num_qubits = self.circuit.num_qubits.max(k + 1);
+        Ok(k)
     }
 
     /// An index into a register; -1 is the last.

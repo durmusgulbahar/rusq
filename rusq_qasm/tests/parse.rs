@@ -659,7 +659,22 @@ fn errors_name_the_line_and_the_reason() {
             "for int i in [0:3] { }",
             "line 3: 'for' is not supported, or not defined",
         ),
-        ("x $0;", "line 3: there is no qubit register '$0'"),
+        ("x $a;", "line 3: '$a' is not a qubit"),
+        ("x $;", "line 3: '$' is not a qubit"),
+        ("x $99999999;", "line 3: '$99999999' is not a qubit"),
+        ("x $0[0];", "line 3: '$0' is not a register"),
+        (
+            "bit c; c = measure $0; x $c;",
+            "line 3: '$c' is not a qubit",
+        ),
+        (
+            "qubit q; x $0;",
+            "line 3: '$0' in a program with registers of qubits",
+        ),
+        (
+            "x $0; qubit q;",
+            "line 3: the register 'q' in a program with qubits like '$0'",
+        ),
         (
             "qubit q; cu1(1) q, q;",
             "line 3: the gate 'cu1' is only in qelib1.inc",

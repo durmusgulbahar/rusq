@@ -12,7 +12,9 @@ categories.workspace = true
 
 [dependencies]
 rusq_core = { workspace = true }
+num-complex = { workspace = true }
 
 [dev-dependencies]
+rand = { workspace = true }
 rusq_sim = { workspace = true }
 rusq_algorithms = { workspace = true }

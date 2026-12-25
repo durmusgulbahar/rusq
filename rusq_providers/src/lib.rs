@@ -18,6 +18,9 @@ pub enum ProviderError {
     #[error("Authentication failed: {0}")]
     Auth(String),
 
+    #[error("Device not supported: {0}")]
+    Device(String),
+
     #[error("Job submission failed: {0}")]
     Submission(String),
 

@@ -97,10 +97,10 @@ rusq.estimate(c, 1_000_000, seed=1)   # sample + decode in Rust: {'errors': ...,
 | **Circuits** | Qiskit's standard gates: H, X, Y, Z, S, T, √X, P, RX/RY/RZ, U, CX, CZ, CP, SWAP, RXX/RYY/RZZ, ECR, CCX, … and any of them with more controls · named quantum & classical registers · `compose`, `inverse`, `power`, `depth`, `count_ops` · symbolic `Parameter`s, their sums and multiples, with `bind` · mid-circuit measurement, reset, nested `if` (feed-forward) |
 | **Simulation** | Statevector simulator (bitwise kernels, shots parallelised with Rayon) · density-matrix simulator (exact Kraus channels, purity, fidelity, ⟨Z⟩) |
 | **Noise** | Depolarizing, bit flip, phase flip, amplitude damping (T1), phase damping (T2) |
-| **Compilation** | Peephole optimizer · `PassManager` · coupling maps (linear, ring, grid, full) · layout & SWAP routing · writes OpenQASM 3, reads OpenQASM 2 and 3 |
+| **Compilation** | Peephole optimizer · `PassManager` · coupling maps (linear, ring, grid, full) · layout & SWAP routing · translation into the gates of a device (`for_device`: RZ, SX, X, CZ or CX) · writes OpenQASM 3, reads OpenQASM 2 and 3 |
 | **Algorithms** | QFT / inverse QFT · Grover (any number of qubits) · QAOA MaxCut (parameterised) |
 | **Error correction** | Stim-compatible circuits, sampling and detector error models · code generators (repetition, surface, color, CSS, bivariate bicycle) · matching, correlated matching, BP+OSD and Relay-BP decoders · leakage · shortest logical errors, and where in the circuit errors come from · Pauli strings and Clifford tableaus · command line and Python |
-| **Execution** | `QuantumProvider` trait · local simulator provider · IBM Quantum Platform (Sampler V2 REST API; needs ISA circuits, not yet verified live) |
+| **Execution** | `QuantumProvider` trait · local simulator provider · IBM Quantum Platform (Sampler V2 REST API; translates circuits for the device; not yet verified live) |
 | **Visualisation** | ASCII circuit drawer · timelines of `.stim` circuits as text (the same as Stim's) and SVG |
 
 ## Workspace layout
@@ -110,7 +110,7 @@ rusq.estimate(c, 1_000_000, seed=1)   # sample + decode in Rust: {'errors': ...,
 | [`rusq_core`](rusq_core) | Intermediate representation: `Gate`, `QuantumCircuit`, parameters, optimizer, drawer |
 | [`rusq_sim`](rusq_sim) | Statevector and density-matrix simulators |
 | [`rusq_qasm`](rusq_qasm) | Writes OpenQASM 3; reads OpenQASM 2 and 3 (gate definitions, modifiers, `if` / `else`) |
-| [`rusq_transpile`](rusq_transpile) | Layout, routing and optimisation passes |
+| [`rusq_transpile`](rusq_transpile) | Layout, routing, optimisation, and translation into the gates of a device |
 | [`rusq_algorithms`](rusq_algorithms) | Ready-made algorithm circuits |
 | [`rusq_providers`](rusq_providers) | Local and cloud (IBM Quantum) execution backends |
 | [`rusq_stab`](rusq_stab) | Stabilizer / QEC layer: Stim-compatible `.stim` circuits, frame and tableau simulators, detector error models |
