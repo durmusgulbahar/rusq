@@ -370,3 +370,16 @@ fn huge_folded_models_are_refused() {
     assert!(e.contains("more than the"), "{e}");
     assert!(start.elapsed().as_secs_f64() < 1.0);
 }
+
+#[test]
+fn an_order_without_a_search_is_refused() {
+    let columns = [vec![0], vec![0, 1], vec![1]];
+    let mut opts = BpOsdOptions {
+        osd_order: 2,
+        ..BpOsdOptions::default()
+    };
+    let e = BpOsd::new(2, &columns, &[0.1; 3], opts).unwrap_err();
+    assert!(e.contains("osd_order has no effect"), "{e}");
+    opts.osd_method = OsdMethod::CombinationSweep;
+    assert!(BpOsd::new(2, &columns, &[0.1; 3], opts).is_ok());
+}

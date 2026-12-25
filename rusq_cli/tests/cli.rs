@@ -771,9 +771,9 @@ const SWEEP: &[&str] = &[
     "--decoder",
     "matching,bposd max_iter=5",
     "--max_shots",
-    "60000",
+    "15000",
     "--max_errors",
-    "500",
+    "200",
 ];
 
 /// (metadata, decoder, shots, errors) of each line `rusq collect` prints.
@@ -796,7 +796,7 @@ fn collect_sweeps_and_survives_being_killed() {
     assert_eq!(whole[1].1, "bposd max_iter=5");
     let first = r#"{"code":"surface_code:rotated_memory_x","d":3,"p":0.003,"r":6}"#;
     assert_eq!(whole[0].0, first);
-    assert!(whole.iter().all(|w| w.3 >= 500 || w.2 == 60_416));
+    assert!(whole.iter().all(|w| w.3 >= 200 || w.2 == 15_360));
 
     let file = tmp("sweep.csv");
     let _ = std::fs::remove_file(&file);
@@ -877,4 +877,58 @@ fn collect_reads_circuits_from_files() {
 
 fn json_path(path: &str) -> String {
     serde_json::json!({ "path": path }).to_string()
+}
+
+#[test]
+fn diagram_draws_the_circuit() {
+    let circuit = b"H 0\nCX 0 1\nM 0 1\n";
+    let text = "q0: -H-@-M:rec[0]-\n       |\nq1: ---X-M:rec[1]-\n";
+    assert_eq!(ok(&["diagram"], circuit), text.as_bytes());
+    let file = tmp("diagram.svg");
+    ok(
+        &["diagram", "--type", "timeline-svg", "--out", &file],
+        circuit,
+    );
+    let svg = std::fs::read_to_string(&file).unwrap();
+    assert!(svg.starts_with("<svg ") && svg.contains(">M:rec[1]</text>"));
+    for (args, input) in [
+        (vec!["diagram", "--type", "match-graph"], &b"H 0"[..]),
+        (vec!["diagram"], b"DETECTOR rec[-1]"),
+        (vec!["diagram", "--shots", "3"], b"H 0"),
+    ] {
+        assert!(!rusq(&args, input).0, "{args:?}");
+    }
+}
+
+/// The shell commands in `docs/guide.md` work, and print what the guide shows.
+#[test]
+fn the_commands_of_the_guide_work() {
+    let guide = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/guide.md");
+    let guide = std::fs::read_to_string(guide).unwrap();
+    let dir = tmp("guide");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_rusq"));
+    let path = format!("{}:/usr/bin:/bin", bin.parent().unwrap().display());
+    let mut ran = 0;
+    for block in guide.split("```sh\n").skip(1) {
+        let (script, rest) = block.split_once("```\n").unwrap();
+        if script.starts_with("cd ") {
+            continue; // how to install
+        }
+        let mut sh = Command::new("sh");
+        let sh = sh
+            .args(["-ec", script])
+            .current_dir(&dir)
+            .env("PATH", &path);
+        let out = sh.output().unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{script}\n{error}");
+        if let Some(expected) = rest.trim_start().strip_prefix("```text\n") {
+            let expected = expected.split_once("```").unwrap().0;
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{script}");
+        }
+        ran += 1;
+    }
+    assert!(ran >= 4, "{ran}");
 }

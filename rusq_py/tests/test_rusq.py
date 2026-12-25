@@ -4,6 +4,11 @@ Build and run from the repo root:
     (cd rusq_py && VIRTUAL_ENV=../.venv ../.venv/bin/maturin develop --release)
     .venv/bin/python -m pytest rusq_py/tests -q
 """
+
+import re
+from pathlib import Path
+from xml.etree import ElementTree
+
 import numpy as np
 import pymatching
 import pytest
@@ -426,3 +431,194 @@ def test_collect_refuses_bad_arguments():
     with pytest.raises(TypeError):
         rusq.collect(tasks)
     assert rusq.collect([], max_shots=10) == []
+
+
+# ------------------------------------------------------------ Pauli strings, tableaus
+
+
+def outcome(f):
+    """What a call gives as text, or "an error"."""
+    try:
+        x = f()
+    except (ValueError, IndexError):  # Stim is not always consistent about which
+        return "an error"
+    return x if isinstance(x, (bool, int, list, complex)) else str(x)
+
+
+@pytest.mark.parametrize("arg", [
+    "", "XYZ_", "xyz_I", "-iXX", "X1*Z5", "-iX1*Y1*Z0", "+-X", "X*Y", "Q", 3, 0, [1, 2, "Z", "_"],
+    ["X"], [4], ["Q"],
+])
+def test_pauli_strings_are_made_like_in_stim(arg):
+    assert outcome(lambda: rusq.PauliString(arg)) == outcome(lambda: stim.PauliString(arg))
+
+
+EXPRESSIONS = [
+    "p*q", "q*p", "p+q", "-p", "p*3", "2*p", "p*0", "p*1j", "-1j*p", "p[0]", "p[-1]",
+    "p[99]", "p[1:]", "p[::-2]", "p.sign", "p.weight", "p.pauli_indices()", "p.pauli_indices('IY')",
+    "p.commutes(q)", "p==q", "p==P(p)", "p!=q", "len(p)", "P('X')==P('X_')",
+    "p.after(T.from_named_gate('CX'), targets=[2, 0])", "p.after(T.from_named_gate('CX'), targets=[2, 9])",
+    "p.before(T.from_named_gate('C_XYZ'), targets=[1])", "p.after(T.from_named_gate('H'), targets=[0, 1])",
+    "p.after(T.from_named_gate('ISWAP'), targets=[0, 1, 1, 2])", "p.after(T.from_named_gate('CX'), targets=[1])",
+    "p.before(T.from_named_gate('CXSWAP'), targets=[0, 1, 1, 2])",
+    "p.after(T.from_named_gate('S'), targets=[0, 0, 1])", "p.after(T.from_named_gate('S'), targets=[])",
+]
+
+
+@pytest.mark.parametrize("expression", EXPRESSIONS)
+def test_pauli_string_operations_match_stim(expression):
+    for a, b in [("-iXYZ_", "YYX"), ("+ZZZ", "-X_X"), ("XXXXX", "iZZ_YY")]:
+        ours, theirs = [
+            outcome(lambda: eval(expression, {
+                "P": m.PauliString, "T": m.Tableau, "p": m.PauliString(a), "q": m.PauliString(b)}))
+            for m in (rusq, stim)
+        ]
+        assert ours == theirs, (a, b)
+
+
+def test_pauli_strings_and_numpy():
+    p = rusq.PauliString("-XY_Z")
+    xs, zs = p.to_numpy()
+    assert xs.tolist() == [True, True, False, False] and zs.tolist() == [False, True, False, True]
+    assert rusq.PauliString.from_numpy(xs=xs, zs=zs, sign=-1) == p
+    with pytest.raises(ValueError):
+        rusq.PauliString.from_numpy(xs=xs, zs=zs[:2])
+    q = p.copy()
+    q[2], q[0], q.sign = "X", 0, 1j
+    assert (str(q), str(p)) == ("+i_YXZ", "-XY_Z")
+    assert repr(p) == 'rusq.PauliString("-XY_Z")'
+    assert rusq.PauliString.random(50, seed=1) == rusq.PauliString.random(50, seed=1)
+    assert rusq.PauliString.random(50) != rusq.PauliString.random(50)
+    with pytest.raises(TypeError):
+        hash(p)  # it can change
+
+
+UNITARY = [n for n, g in stim.gate_data().items() if g.is_unitary and n not in ("SPP", "SPP_DAG")]
+
+
+@pytest.mark.parametrize("name", [*UNITARY, "CNOT", "M", "X_ERROR", "TICK", "NOPE"])
+def test_gate_tableaus_match_stim(name):
+    def rows(t):
+        return [str(f(q)) for q in range(len(t)) for f in (t.x_output, t.y_output, t.z_output)]
+    try:
+        theirs = rows(stim.Tableau.from_named_gate(name))
+    except (ValueError, IndexError):
+        with pytest.raises(ValueError):
+            rusq.Tableau.from_named_gate(name)
+        return
+    ours = rusq.Tableau.from_named_gate(name)
+    assert rows(ours) == theirs
+    assert rows(ours.inverse()) == rows(stim.Tableau.from_named_gate(name).inverse())
+
+
+def test_circuits_and_random_tableaus_match_stim():
+    def rows(t):
+        return [str(p) for q in range(len(t)) for p in (t.x_output(q), t.y_output(q), t.z_output(q))]
+
+    def ours(t):
+        n = range(len(t))
+        return rusq.Tableau.from_conjugated_generators(
+            xs=[rusq.PauliString(str(t.x_output(q))) for q in n],
+            zs=[rusq.PauliString(str(t.z_output(q))) for q in n])
+
+    for n in [1, 2, 3, 5, 9, 70]:
+        a, b = stim.Tableau.random(n), stim.Tableau.random(n)
+        x, y = ours(a), ours(b)
+        assert rows(x) == rows(a) and rows(x.inverse()) == rows(a.inverse())
+        assert rows(x.then(y)) == rows(a.then(b)) and rows(x * y) == rows(a * b)
+        assert x.then(x.inverse()) == rusq.Tableau(n) and x != rusq.Tableau(n + 1)
+        circuit = x.to_circuit()
+        assert rows(stim.Circuit(str(circuit)).to_tableau()) == rows(a)
+        assert circuit.to_tableau() == x
+        p = stim.PauliString.random(n)
+        q = rusq.PauliString(str(p))
+        assert str(x(q)) == str(a(p)) == str(q.after(circuit))
+        assert q.after(circuit).before(circuit) == q
+        s = x.to_stabilizers()
+        assert [str(p) for p in s] == [str(p) for p in a.to_stabilizers()]
+        assert rusq.Tableau.from_stabilizers(s).to_stabilizers() == s
+    assert rusq.Tableau.random(4, seed=2) == rusq.Tableau.random(4, seed=2)
+
+
+@pytest.mark.parametrize("text", [
+    "M 0", "H 0\nM(0.1) 0", "R 0", "X_ERROR(0.1) 0", "MR 0", "H 0\nTICK\nCX 0 1", "CX rec[-1] 0",
+    "MPP X0*X1\nS 1", "REPEAT 3 {\nS 0\n}",
+])
+def test_what_has_a_tableau_matches_stim(text):
+    flags = ["ignore_noise", "ignore_measurement", "ignore_reset"]
+    for k in range(8):
+        kw = {f: bool(k >> i & 1) for i, f in enumerate(flags)}
+        results = []
+        for m in (rusq, stim):
+            def rows():
+                t = m.Circuit(text).to_tableau(**kw)
+                return [str(f(q)) for q in range(len(t)) for f in (t.x_output, t.z_output)]
+            results.append(outcome(rows))
+        assert results[0] == results[1], kw
+
+
+def test_wrong_tableau_arguments_raise():
+    P, T = rusq.PauliString, rusq.Tableau
+    for bad in [
+        lambda: T.from_stabilizers([P("X"), P("Z")]),
+        lambda: T.from_stabilizers([P("XX")]),
+        lambda: T.from_conjugated_generators(xs=[P("X")], zs=[P("X")]),
+        lambda: T.from_conjugated_generators(xs=[P("X")], zs=[]),
+        lambda: T(2).then(T(3)),
+        lambda: T(2)(P("X")),
+        lambda: P("XX").after(T(2)),
+        lambda: P("XX").after(T(2), targets=[0, 0]),
+        lambda: P("XX").after(T(2), targets=[0]),
+        lambda: P("XX").after(T(2), targets=[0, 2]),
+        lambda: P("XX").after(rusq.Circuit("H 0"), targets=[0]),
+        lambda: P("X").after(rusq.Circuit("H 1")),
+        lambda: P(10**15),
+        lambda: rusq.Circuit("H 16777214").to_tableau(),
+        lambda: T(10**9),
+        lambda: P("XX") * 10**15,
+        lambda: P.random(10**15),
+        lambda: T.random(10**9),
+        lambda: P("XX") * 2j,
+    ]:
+        with pytest.raises(ValueError):
+            bad()
+    for bad in [lambda: T(2).x_output(2), lambda: P("XX")[2], lambda: P("XX")[-3]]:
+        with pytest.raises(IndexError):
+            bad()
+
+
+def test_without_a_seed_every_sampler_is_different():
+    """The seed came from the clock: two samplers made in the same microsecond agreed."""
+    qubits = " ".join(map(str, range(60)))
+    circuit = rusq.Circuit(f"X_ERROR(0.5) {qubits}\nM {qubits}")
+    samplers = [circuit.compile_sampler() for _ in range(2000)]
+    assert len({s.sample(1).tobytes() for s in samplers}) == 2000
+    assert len({str(rusq.PauliString.random(40)) for _ in range(2000)}) == 2000
+
+
+# ------------------------------------------------------------ diagrams, the guide
+
+
+@pytest.mark.parametrize("task", ["surface_code:unrotated_memory_x", "color_code:memory_xyz"])
+def test_diagrams_match_stim(task):
+    ours, theirs = both(task, 3, 50, after_clifford_depolarization=0.01)
+    assert str(ours.diagram()) == str(theirs.diagram("timeline-text"))
+    assert ours.diagram()._repr_svg_() is None
+    svg = ours.diagram("timeline-svg")
+    assert ElementTree.fromstring(svg._repr_svg_()).tag.endswith("svg")
+    with pytest.raises(ValueError):
+        ours.diagram("match-graph")
+
+
+def test_the_guide_runs_and_prints_what_it_says(tmp_path, monkeypatch, capsys):
+    guide = Path(__file__, "../../../docs/guide.md").resolve().read_text()
+    blocks = re.findall(r"^```(\w+)\n(.*?)^```$", guide, re.M | re.S)
+    monkeypatch.chdir(tmp_path)
+    names, checked = {}, 0
+    for (kind, code), (next_kind, printed) in zip(blocks, blocks[1:] + [("", "")]):
+        if kind == "python":
+            exec(compile(code, "docs/guide.md", "exec"), names)
+            out = capsys.readouterr().out
+            assert out == (printed if next_kind == "text" else ""), code
+            checked += 1
+    assert checked >= 10

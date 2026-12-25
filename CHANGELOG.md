@@ -66,7 +66,14 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   errors, saves to a CSV file in sinter's format and resumes from it. The counts do not
   depend on the number of threads or on interruptions.
 - `rusq_decode::DecoderSpec`: any decoder by name with options
-  (`"bposd max_iter=30 osd_order=5"`).
+  (`"bposd max_iter=30 osd_method=osd_cs osd_order=5"`).
+- `PauliString` and `Tableau` in Rust and Python, with Stim's names: products, moving a
+  Pauli through a circuit (`after`, `before`), tableaus from circuits, gates, outputs or
+  stabilizers, inverses, circuits from tableaus, uniformly random Clifford operations.
+- Diagrams of `.stim` circuits: `Circuit.diagram()` in Python, `rusq_stab::diagram`,
+  `rusq diagram`. The text is the same as Stim's `timeline-text`; also as an SVG image.
+- [User guide](docs/guide.md): from a circuit to a logical error rate. The tests run its
+  examples.
 
 ### Changed
 - `rust_matching` updated to `3c08040`: matching is 12-17% faster at high noise
@@ -77,6 +84,10 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
   bit-identical results.
 
 ### Fixed
+- Samplers made without a seed took it from the clock: on macOS, two made in the same
+  microsecond gave the same shots. The seed now comes from the operating system.
+- BP+OSD ignored `osd_order` without a word when `osd_method` was `osd0` (the default);
+  this is now an error.
 - Statevector `reset` was a coherent (non-physical) operation; it is now measure-and-flip.
 - Statevector amplitude-damping jump added to the |0⟩ amplitude instead of replacing it.
 - Density-matrix `reset` added coherences (trace could become 2).

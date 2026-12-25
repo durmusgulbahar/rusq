@@ -3,6 +3,13 @@
 //! Results depend only on the seed, never on the machine or library versions,
 //! so a seed reproduces the same samples everywhere.
 
+/// A new seed from the operating system's randomness, for when the user gives none. (The
+/// clock is not enough: on macOS, two calls in the same microsecond would agree.)
+pub fn random_seed() -> u64 {
+    use std::hash::{BuildHasher, RandomState};
+    RandomState::new().hash_one(0)
+}
+
 #[derive(Clone, Debug)]
 pub struct Rng {
     s: [u64; 4],

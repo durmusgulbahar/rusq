@@ -6,6 +6,7 @@ use rusq_decode::collect::{CollectOptions, Task, collect};
 use rusq_decode::{AnyDecoder, Decoder, DecoderSpec};
 use rusq_stab::dem::explain::{explain_errors, search_options};
 use rusq_stab::dem::target_name;
+use rusq_stab::diagram::{timeline_svg, timeline_text};
 use rusq_stab::formats::{Format, Layout, ShotWriter, read_shots, rows_to_shots};
 use rusq_stab::{
     BATCH_SHOTS, Circuit, Dem, DemInstruction, DemOptions, Noise, detector_error_model, generate,
@@ -43,6 +44,8 @@ USAGE: rusq <command> [--flag value ...]     (--flag=value works too)
   distance        The smallest set of errors, with at most two detectors each, that flips
                   an observable unnoticed: a bound on the distance. Prints JSON.
                   --in FILE | --dem FILE, [--decompose_errors] (also split larger errors)
+  diagram         A picture of a circuit (Stim's `diagram`). [--in FILE] [--out FILE]
+                  [--type timeline-text|timeline-svg]
   convert         Convert result data between formats (Stim's `convert`).
                   [--in FILE] [--out FILE] --in_format F --out_format F
                   and the bit layout: --num_measurements N --num_detectors N
@@ -62,7 +65,8 @@ USAGE: rusq <command> [--flag value ...]     (--flag=value works too)
                   and resumed from the file. Prints a line of JSON for each. The file has
                   sinter's CSV format (`sinter plot --in FILE` draws it).
                   --max_shots N [--max_errors N] [--save FILE.csv] [--seed 0] [--threads T]
-                  [--decoder LIST], as in \"matching,bposd max_iter=30 osd_order=5\"
+                  [--decoder LIST], as in
+                  \"matching,bposd max_iter=30 osd_method=osd_cs osd_order=5\"
                   Circuits, from files: --in FILE_OR_DIRECTORY (names like d=5,p=0.01.stim
                   become the metadata); or generated: --code, --task as for `gen`,
                   --distance LIST --p LIST (every noise parameter of `gen`)
@@ -180,10 +184,7 @@ impl Args {
     fn seed(&self) -> Result<u64, String> {
         match self.get("seed") {
             Some(_) => self.num("seed", None),
-            None => Ok(std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0)),
+            None => Ok(rusq_stab::rng::random_seed()),
         }
     }
     fn threads(&self) -> Result<usize, String> {
@@ -299,6 +300,7 @@ fn run(a: &Args) -> Result<Value, String> {
         "analyze_errors" => cmd_analyze_errors(a),
         "explain_errors" => cmd_explain_errors(a),
         "distance" => cmd_distance(a),
+        "diagram" => cmd_diagram(a),
         "convert" => cmd_convert(a),
         "predict" | "count_mistakes" => cmd_predict(a),
         "estimate" => cmd_estimate(a),
@@ -548,6 +550,24 @@ fn cmd_distance(a: &Args) -> Result<Value, String> {
         json!({"graphlike_distance": errors.len(), "errors": errors})
     );
     Ok(Value::Null)
+}
+
+fn cmd_diagram(a: &Args) -> Result<Value, String> {
+    a.allow(&["in", "out", "type"])?;
+    let circuit = read_circuit(a.get("in"))?;
+    let picture = match a.get("type").unwrap_or("timeline-text") {
+        "timeline-text" => timeline_text(&circuit)? + "\n",
+        "timeline-svg" => timeline_svg(&circuit)?,
+        other => {
+            return Err(format!(
+                "unknown --type '{other}' (timeline-text, timeline-svg)"
+            ));
+        }
+    };
+    let mut out = output(a.get("out"))?;
+    out.write_all(picture.as_bytes()).map_err(io)?;
+    out.flush().map_err(io)?;
+    Ok(json!({"num_qubits": circuit.stats().num_qubits}))
 }
 
 /// The bit layout of result data, from explicit counts, a model or a circuit.

@@ -12,6 +12,8 @@ to OpenQASM 3, transpile them for real hardware, and run them on IBM Quantum.
 It is designed around one goal: making large **QEC simulations** (repetition
 codes, surface codes, threshold studies) fast and reproducible.
 
+**New here? The [user guide](docs/guide.md) goes from a small circuit to a plot of logical error rates.**
+
 ## Quick start
 
 ```rust
@@ -64,6 +66,7 @@ rusq collect --code surface_code --task rotated_memory_z --distance 3,5,7 --p 0.
     --max_shots 10000000 --max_errors 1000 --save results.csv    # a sweep; run again to resume
 rusq distance --in c.stim            # the smallest unnoticed logical error, prints JSON
 rusq explain_errors --in c.stim      # which faults in the circuit cause each error
+rusq diagram --in c.stim             # the circuit as text, or as an SVG image
 ```
 
 ### Python
@@ -94,9 +97,9 @@ rusq.estimate(c, 1_000_000, seed=1)   # sample + decode in Rust: {'errors': ...,
 | **Noise** | Depolarizing, bit flip, phase flip, amplitude damping (T1), phase damping (T2) |
 | **Compilation** | Peephole optimizer · `PassManager` · coupling maps (linear, ring, grid, full) · layout & SWAP routing · OpenQASM 3.0 export |
 | **Algorithms** | QFT / inverse QFT · Grover · QAOA MaxCut (parameterised) |
-| **Error correction** | Stim-compatible circuits, sampling and detector error models · code generators (repetition, surface, color, CSS, bivariate bicycle) · matching, correlated matching, BP+OSD and Relay-BP decoders · leakage · shortest logical errors, and where in the circuit errors come from · command line and Python |
+| **Error correction** | Stim-compatible circuits, sampling and detector error models · code generators (repetition, surface, color, CSS, bivariate bicycle) · matching, correlated matching, BP+OSD and Relay-BP decoders · leakage · shortest logical errors, and where in the circuit errors come from · Pauli strings and Clifford tableaus · command line and Python |
 | **Execution** | `QuantumProvider` trait · local simulator provider · IBM Quantum Platform (Sampler V2 REST API; needs ISA circuits, not yet verified live) |
-| **Visualisation** | ASCII circuit drawer |
+| **Visualisation** | ASCII circuit drawer · timelines of `.stim` circuits as text (the same as Stim's) and SVG |
 
 ## Workspace layout
 

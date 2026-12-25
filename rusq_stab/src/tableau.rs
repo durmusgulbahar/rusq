@@ -132,7 +132,7 @@ fn y_count(bits: u8) -> u32 {
 }
 
 /// `U P U^-1` for the local Y-form Pauli `p`, as (Y-form bits, sign).
-fn conjugate_local(images: &[&str], p: u8) -> (u8, bool) {
+pub(crate) fn conjugate_local(images: &[&str], p: u8) -> (u8, bool) {
     let mut acc = (0u8, y_count(p)); // P = i^{#Y} X^x Z^z
     for (g, image) in images.iter().enumerate() {
         if p >> g & 1 == 1 {
@@ -636,7 +636,7 @@ impl TableauSim {
     }
 }
 
-fn term(t: Target) -> (usize, bool, bool) {
+pub(crate) fn term(t: Target) -> (usize, bool, bool) {
     (
         t.value() as usize,
         t.0 & TARGET_PAULI_X_BIT != 0,

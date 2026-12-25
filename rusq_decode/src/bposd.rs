@@ -122,6 +122,9 @@ impl BpOsd {
                     .to_string(),
             );
         }
+        if opts.osd_order > 0 && opts.osd_method == OsdMethod::Osd0 {
+            return Err("osd_order has no effect with osd_method osd0: use osd_cs or osd_e".into());
+        }
         // The dense columns, the eliminated ones with their combinations (at most as many
         // again, twice), some vectors per check and column, and the OSD patterns.
         let columns_bytes = 3 * n as u128 * (m.div_ceil(64) as u128 * 8 + 48);

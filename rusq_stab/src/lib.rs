@@ -5,7 +5,9 @@
 //! - `frame`: Pauli frame simulator sampling detection events.
 //! - `dem`: detector error models, equal to Stim's.
 //! - `tableau`: stabilizer tableau simulator, reference samples, measurement sampling.
+//! - `pauli`: Pauli strings, and Clifford operations as tableaus.
 //! - `codes`: example QEC circuits, the same as `stim.Circuit.generated`.
+//! - `diagram`: circuits as text and SVG images.
 //! - `limits`: the largest circuits and models accepted.
 //! - `search`: undetectable logical errors, the distance of a circuit.
 //! - `css`: CSS codes from parity checks, qLDPC families (bivariate bicycle, hypergraph
@@ -25,10 +27,12 @@ pub mod circuit;
 pub mod codes;
 pub mod css;
 pub mod dem;
+pub mod diagram;
 pub mod formats;
 pub mod frame;
 pub mod gates;
 pub mod limits;
+pub mod pauli;
 pub mod rng;
 pub mod search;
 pub mod tableau;
@@ -47,6 +51,7 @@ pub use frame::{
     sample_detectors_parallel, sample_detectors_range,
 };
 pub use gates::Gate;
+pub use pauli::{PauliString, Tableau};
 pub use search::{SearchLimits, shortest_graphlike_error, undetectable_logical_error};
 pub use tableau::{MeasurementSamples, TableauSim, reference_sample, sample_measurements};
 pub use text::ParseError;

@@ -5,11 +5,12 @@
 //! written for them ports with few changes. Arrays are NumPy arrays; heavy work runs
 //! without the GIL and on all cores, with results that do not depend on the core count.
 
+use numpy::Complex64;
 use numpy::ndarray::{Array2, ArrayView2};
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PySlice};
 use rusq_decode::DecoderSpec;
 use rusq_decode::collect::{CollectOptions, Task, TaskStats};
 use rusq_decode::{
@@ -17,6 +18,7 @@ use rusq_decode::{
 };
 use rusq_stab::dem::explain::{StackFrame, WithCoords};
 use rusq_stab::limits::check_memory;
+use rusq_stab::rng::{Rng, random_seed};
 use rusq_stab::{DemOptions, Noise, SearchLimits};
 
 fn err(e: impl ToString) -> PyErr {
@@ -25,14 +27,6 @@ fn err(e: impl ToString) -> PyErr {
 
 fn all_cores() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
-}
-
-/// A seed from the clock, for samplers made without one.
-fn clock_seed() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0)
 }
 
 /// The seed of the `k`-th call of a sampler (SplitMix64 of seed and k), so that
@@ -169,6 +163,35 @@ impl Circuit {
         Ok(DetectorErrorModel { inner: dem })
     }
 
+    /// A picture of the circuit: "timeline-text" or "timeline-svg". Print it, or show it
+    /// in a notebook.
+    #[pyo3(signature = (r#type = "timeline-text"))]
+    fn diagram(&self, r#type: &str) -> PyResult<Diagram> {
+        let (content, svg) = match r#type {
+            "timeline-text" => (rusq_stab::diagram::timeline_text(&self.inner), false),
+            "timeline-svg" => (rusq_stab::diagram::timeline_svg(&self.inner), true),
+            other => Err(format!(
+                "unknown diagram '{other}' (timeline-text, timeline-svg)"
+            ))
+            .map_err(err)?,
+        };
+        let content = content.map_err(err)?;
+        Ok(Diagram { content, svg })
+    }
+
+    /// The Clifford operation of the circuit. Parts that have none raise an error unless
+    /// they are ignored.
+    #[pyo3(signature = (*, ignore_noise = false, ignore_measurement = false,
+        ignore_reset = false))]
+    fn to_tableau(
+        &self,
+        ignore_noise: bool,
+        ignore_measurement: bool,
+        ignore_reset: bool,
+    ) -> PyResult<Tableau> {
+        Tableau::from_circuit(self, ignore_noise, ignore_measurement, ignore_reset)
+    }
+
     /// The faults in the circuit behind each error of its detector error model, or behind
     /// the errors of `dem_filter`.
     #[pyo3(signature = (*, dem_filter = None, reduce_to_one_representative_error = false))]
@@ -250,7 +273,7 @@ impl Circuit {
     fn compile_detector_sampler(&self, seed: Option<u64>) -> DetectorSampler {
         DetectorSampler {
             circuit: self.inner.clone(),
-            seed: seed.unwrap_or_else(clock_seed),
+            seed: seed.unwrap_or_else(random_seed),
             calls: std::sync::atomic::AtomicU64::new(0),
         }
     }
@@ -260,7 +283,7 @@ impl Circuit {
     fn compile_sampler(&self, seed: Option<u64>) -> MeasurementSampler {
         MeasurementSampler {
             circuit: self.inner.clone(),
-            seed: seed.unwrap_or_else(clock_seed),
+            seed: seed.unwrap_or_else(random_seed),
             calls: std::sync::atomic::AtomicU64::new(0),
         }
     }
@@ -431,6 +454,490 @@ impl DetectorErrorModel {
         Ok(DetectorErrorModel {
             inner: found.map_err(err)?,
         })
+    }
+}
+
+/// What `Circuit.diagram` returns.
+#[pyclass(module = "rusq", frozen)]
+struct Diagram {
+    content: String,
+    svg: bool,
+}
+
+#[pymethods]
+impl Diagram {
+    fn __str__(&self) -> &str {
+        &self.content
+    }
+    fn __repr__(&self) -> &str {
+        &self.content
+    }
+    fn _repr_svg_(&self) -> Option<&str> {
+        self.svg.then_some(&self.content)
+    }
+}
+
+// ------------------------------------------------------------------ Paulis and tableaus
+
+/// The sign as a Python number: 1, 1j, -1, -1j.
+fn sign_of(phase: u8) -> Complex64 {
+    [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)].map(|(re, im)| Complex64::new(re, im))
+        [phase as usize % 4]
+}
+
+fn phase_of(sign: Complex64) -> PyResult<u8> {
+    let found = (0..4).find(|&p| sign_of(p) == sign);
+    found.ok_or_else(|| err(format!("the sign must be 1, -1, 1j or -1j, not {sign}")))
+}
+
+/// A product of Paulis with a sign, like `stim.PauliString`.
+///
+/// Made from text (`"+XYZ_"`, `"-X1*Z5"`), a number of identities, or a list of `"X"` or
+/// 0, 1, 2, 3 for I, X, Y, Z.
+#[pyclass(module = "rusq", from_py_object)]
+#[derive(Clone)]
+struct PauliString {
+    inner: rusq_stab::PauliString,
+}
+
+/// Refuses strings and tableaus that would not fit in memory.
+fn check_paulis(num_strings: usize, num_qubits: usize) -> PyResult<()> {
+    let bytes = num_strings as u128 * (num_qubits as u128 / 4 + 64);
+    check_memory(bytes, "the Pauli strings").map_err(err)
+}
+
+fn pauli(value: &Bound<'_, PyAny>) -> PyResult<(bool, bool)> {
+    let index = match value.extract::<usize>() {
+        Ok(i) => Some(i),
+        Err(_) => {
+            let text: String = value.extract()?;
+            ["I", "X", "Y", "Z", "_"]
+                .iter()
+                .position(|p| *p == text)
+                .map(|i| i % 4)
+        }
+    };
+    let paulis = [(false, false), (true, false), (true, true), (false, true)];
+    let found = index.and_then(|i| paulis.get(i).copied());
+    found.ok_or_else(|| err(format!("{value} is not a Pauli: I, X, Y, Z, _ or 0 to 3")))
+}
+
+fn pauli_index((x, z): (bool, bool)) -> u8 {
+    [0, 1, 3, 2][x as usize + 2 * z as usize]
+}
+
+impl PauliString {
+    fn index(&self, q: isize) -> PyResult<usize> {
+        let n = self.inner.len();
+        let i = if q < 0 { q + n as isize } else { q };
+        match usize::try_from(i) {
+            Ok(i) if i < n => Ok(i),
+            _ => Err(PyIndexError::new_err(format!("qubit {q} of {n}"))),
+        }
+    }
+}
+
+#[pymethods]
+impl PauliString {
+    #[new]
+    #[pyo3(signature = (arg = None))]
+    fn new(arg: Option<&Bound<'_, PyAny>>) -> PyResult<PauliString> {
+        let Some(arg) = arg else {
+            let inner = rusq_stab::PauliString::identity(0);
+            return Ok(PauliString { inner });
+        };
+        if let Ok(p) = arg.cast::<PauliString>() {
+            return Ok(p.borrow().clone());
+        }
+        let inner = if let Ok(text) = arg.extract::<String>() {
+            text.parse().map_err(err)?
+        } else if let Ok(n) = arg.extract::<usize>() {
+            check_paulis(1, n)?;
+            rusq_stab::PauliString::identity(n)
+        } else {
+            let factors: PyResult<Vec<_>> = arg.try_iter()?.map(|f| pauli(&f?)).collect();
+            let factors = factors?;
+            let mut p = rusq_stab::PauliString::identity(factors.len());
+            for (q, (x, z)) in factors.into_iter().enumerate() {
+                p.set(q, x, z);
+            }
+            p
+        };
+        Ok(PauliString { inner })
+    }
+
+    /// A random string with sign +1 or -1.
+    #[staticmethod]
+    #[pyo3(signature = (num_qubits, *, seed = None))]
+    fn random(num_qubits: usize, seed: Option<u64>) -> PyResult<PauliString> {
+        check_paulis(1, num_qubits)?;
+        let mut rng = Rng::new(seed.unwrap_or_else(random_seed));
+        let inner = rusq_stab::PauliString::random(num_qubits, &mut rng);
+        Ok(PauliString { inner })
+    }
+
+    /// From two boolean arrays: which qubits have an X part and a Z part (Y has both).
+    #[staticmethod]
+    #[pyo3(signature = (*, xs, zs, sign = Complex64::new(1.0, 0.0)))]
+    fn from_numpy(
+        xs: PyReadonlyArray1<'_, bool>,
+        zs: PyReadonlyArray1<'_, bool>,
+        sign: Complex64,
+    ) -> PyResult<PauliString> {
+        let (xs, zs) = (xs.as_array(), zs.as_array());
+        if xs.len() != zs.len() {
+            return Err(err("xs and zs must have the same length"));
+        }
+        let mut inner = rusq_stab::PauliString::identity(xs.len());
+        for (q, (x, z)) in xs.iter().zip(zs).enumerate() {
+            inner.set(q, *x, *z);
+        }
+        inner.set_phase(phase_of(sign)?);
+        Ok(PauliString { inner })
+    }
+
+    /// `(xs, zs)`, see `from_numpy`.
+    fn to_numpy<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> (Bound<'py, PyArray1<bool>>, Bound<'py, PyArray1<bool>>) {
+        let all = 0..self.inner.len();
+        let (xs, zs): (Vec<bool>, Vec<bool>) = all.map(|q| self.inner.get(q)).unzip();
+        (xs.into_pyarray(py), zs.into_pyarray(py))
+    }
+
+    /// 1, -1, 1j or -1j
+    #[getter]
+    fn sign(&self) -> Complex64 {
+        sign_of(self.inner.phase())
+    }
+    #[setter]
+    fn set_sign(&mut self, sign: Complex64) -> PyResult<()> {
+        self.inner.set_phase(phase_of(sign)?);
+        Ok(())
+    }
+    /// Number of factors that are not the identity.
+    #[getter]
+    fn weight(&self) -> usize {
+        self.inner.weight()
+    }
+    /// The qubits with one of these factors.
+    #[pyo3(signature = (included_paulis = "XYZ"))]
+    fn pauli_indices(&self, included_paulis: &str) -> PyResult<Vec<usize>> {
+        let mut wanted = [false; 4];
+        for c in included_paulis.chars() {
+            let k = "IXYZ_".find(c.to_ascii_uppercase());
+            let k = k.ok_or_else(|| err(format!("'{c}' is not a Pauli")))?;
+            wanted[k % 4] = true;
+        }
+        let is_wanted = |q: &usize| wanted[pauli_index(self.inner.get(*q)) as usize];
+        Ok((0..self.inner.len()).filter(is_wanted).collect())
+    }
+    fn commutes(&self, other: &PauliString) -> bool {
+        self.inner.commutes(&other.inner)
+    }
+    /// What the circuit (or the tableau, on the qubits `targets`) turns the string into.
+    #[pyo3(signature = (operation, targets = None))]
+    fn after(
+        &self,
+        operation: &Bound<'_, PyAny>,
+        targets: Option<Vec<usize>>,
+    ) -> PyResult<PauliString> {
+        self.through(operation, targets, false)
+    }
+    /// The string that the circuit (or the tableau) turns into this one.
+    #[pyo3(signature = (operation, targets = None))]
+    fn before(
+        &self,
+        operation: &Bound<'_, PyAny>,
+        targets: Option<Vec<usize>>,
+    ) -> PyResult<PauliString> {
+        self.through(operation, targets, true)
+    }
+    fn copy(&self) -> PauliString {
+        self.clone()
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+    /// 0, 1, 2, 3 for I, X, Y, Z; a slice gives a Pauli string.
+    fn __getitem__(&self, py: Python<'_>, index: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        if let Ok(slice) = index.cast::<PySlice>() {
+            let s = slice.indices(self.inner.len() as isize)?;
+            let mut p = rusq_stab::PauliString::identity(s.slicelength);
+            for k in 0..s.slicelength {
+                let (x, z) = self.inner.get((s.start + k as isize * s.step) as usize);
+                p.set(k, x, z);
+            }
+            return Ok(Py::new(py, PauliString { inner: p })?.into_any());
+        }
+        let q = self.index(index.extract()?)?;
+        Ok(pauli_index(self.inner.get(q))
+            .into_pyobject(py)?
+            .into_any()
+            .unbind())
+    }
+    fn __setitem__(&mut self, index: isize, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        let q = self.index(index)?;
+        let (x, z) = pauli(value)?;
+        self.inner.set(q, x, z);
+        Ok(())
+    }
+    /// Products with a string or a sign; `p * 3` is three copies of `p` side by side.
+    fn __mul__(&self, other: &Bound<'_, PyAny>) -> PyResult<PauliString> {
+        if let Ok(p) = other.cast::<PauliString>() {
+            let inner = &self.inner * &p.borrow().inner;
+            return Ok(PauliString { inner });
+        }
+        if let Ok(times) = other.extract::<usize>() {
+            let n = self.inner.len();
+            let total = n.saturating_mul(times);
+            check_paulis(1, total)?;
+            let mut inner = rusq_stab::PauliString::identity(total);
+            for q in 0..total {
+                let (x, z) = self.inner.get(q % n);
+                inner.set(q, x, z);
+            }
+            inner.set_phase(self.inner.phase() * (times % 4) as u8);
+            return Ok(PauliString { inner });
+        }
+        let mut out = self.clone();
+        let phase = phase_of(other.extract()?)?;
+        out.inner.set_phase(self.inner.phase() + phase);
+        Ok(out)
+    }
+    fn __rmul__(&self, other: &Bound<'_, PyAny>) -> PyResult<PauliString> {
+        self.__mul__(other)
+    }
+    /// The two strings side by side.
+    fn __add__(&self, other: &PauliString) -> PauliString {
+        let n = self.inner.len();
+        let mut inner = self.inner.clone().padded(n + other.inner.len());
+        for q in 0..other.inner.len() {
+            let (x, z) = other.inner.get(q);
+            inner.set(n + q, x, z);
+        }
+        inner.set_phase(self.inner.phase() + other.inner.phase());
+        PauliString { inner }
+    }
+    fn __neg__(&self) -> PauliString {
+        let inner = -self.inner.clone();
+        PauliString { inner }
+    }
+    fn __eq__(&self, other: &PauliString) -> bool {
+        self.inner == other.inner
+    }
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+    fn __repr__(&self) -> String {
+        format!("rusq.PauliString(\"{}\")", self.inner)
+    }
+}
+
+impl PauliString {
+    fn through(
+        &self,
+        operation: &Bound<'_, PyAny>,
+        targets: Option<Vec<usize>>,
+        backwards: bool,
+    ) -> PyResult<PauliString> {
+        if let Ok(t) = operation.cast::<Tableau>() {
+            let t = t.borrow();
+            let targets = targets.ok_or_else(|| err("a tableau needs targets"))?;
+            let (n, k) = (self.inner.len(), t.inner.num_qubits());
+            // Like the targets of a gate: one group after the other.
+            let mut groups: Vec<&[usize]> = targets.chunks(k.max(1)).collect();
+            let is_bad = |g: &&[usize]| {
+                let distinct: std::collections::HashSet<_> = g.iter().collect();
+                g.len() != k || distinct.len() != k || g.iter().any(|&q| q >= n)
+            };
+            if groups.iter().any(is_bad) {
+                return Err(err(format!(
+                    "targets must be groups of {k} different qubits below {n}"
+                )));
+            }
+            let inverse = backwards.then(|| t.inner.inverse());
+            if backwards {
+                groups.reverse();
+            }
+            let mut inner = self.inner.clone();
+            for group in groups {
+                let mut part = rusq_stab::PauliString::identity(k);
+                for (i, &q) in group.iter().enumerate() {
+                    let (x, z) = inner.get(q);
+                    part.set(i, x, z);
+                }
+                let part = inverse
+                    .as_ref()
+                    .unwrap_or(&t.inner)
+                    .apply(&part)
+                    .map_err(err)?;
+                for (i, &q) in group.iter().enumerate() {
+                    let (x, z) = part.get(i);
+                    inner.set(q, x, z);
+                }
+                inner.set_phase(inner.phase() + part.phase());
+            }
+            return Ok(PauliString { inner });
+        }
+        if targets.is_some() {
+            return Err(err("targets are only for tableaus"));
+        }
+        let circuit = operation.cast::<Circuit>()?;
+        let c = &circuit.get().inner;
+        let inner = match backwards {
+            true => self.inner.before(c),
+            false => self.inner.after(c),
+        };
+        Ok(PauliString {
+            inner: inner.map_err(err)?,
+        })
+    }
+}
+
+/// A Clifford operation, up to a global phase, like `stim.Tableau`.
+#[pyclass(module = "rusq", frozen)]
+#[derive(Clone)]
+struct Tableau {
+    inner: rusq_stab::Tableau,
+}
+
+impl Tableau {
+    fn check(&self, q: usize) -> PyResult<usize> {
+        let n = self.inner.num_qubits();
+        match q < n {
+            true => Ok(q),
+            false => Err(PyIndexError::new_err(format!("qubit {q} of {n}"))),
+        }
+    }
+}
+
+#[pymethods]
+impl Tableau {
+    /// The identity.
+    #[new]
+    fn new(num_qubits: usize) -> PyResult<Tableau> {
+        check_paulis(num_qubits.saturating_mul(2), num_qubits)?;
+        let inner = rusq_stab::Tableau::identity(num_qubits);
+        Ok(Tableau { inner })
+    }
+    /// Each Clifford operation equally likely.
+    #[staticmethod]
+    #[pyo3(signature = (num_qubits, *, seed = None))]
+    fn random(num_qubits: usize, seed: Option<u64>) -> PyResult<Tableau> {
+        check_paulis(num_qubits.saturating_mul(4), num_qubits)?;
+        let mut rng = Rng::new(seed.unwrap_or_else(random_seed));
+        let inner = rusq_stab::Tableau::random(num_qubits, &mut rng);
+        Ok(Tableau { inner })
+    }
+    #[staticmethod]
+    fn from_named_gate(name: &str) -> PyResult<Tableau> {
+        let gate = rusq_stab::Gate::from_name(name);
+        let inner = gate.and_then(rusq_stab::Tableau::from_gate);
+        let inner = inner.ok_or_else(|| err(format!("'{name}' is not a unitary gate")))?;
+        Ok(Tableau { inner })
+    }
+    #[staticmethod]
+    #[pyo3(signature = (circuit, *, ignore_noise = false, ignore_measurement = false,
+        ignore_reset = false))]
+    fn from_circuit(
+        circuit: &Circuit,
+        ignore_noise: bool,
+        ignore_measurement: bool,
+        ignore_reset: bool,
+    ) -> PyResult<Tableau> {
+        let ignore = rusq_stab::pauli::Ignore {
+            noise: ignore_noise,
+            measurement: ignore_measurement,
+            reset: ignore_reset,
+        };
+        let inner = rusq_stab::Tableau::from_circuit_ignoring(&circuit.inner, ignore);
+        Ok(Tableau {
+            inner: inner.map_err(err)?,
+        })
+    }
+    /// From what each X and each Z becomes.
+    #[staticmethod]
+    #[pyo3(signature = (*, xs, zs))]
+    fn from_conjugated_generators(xs: Vec<PauliString>, zs: Vec<PauliString>) -> PyResult<Tableau> {
+        let all = |v: Vec<PauliString>| v.into_iter().map(|p| p.inner).collect();
+        let inner = rusq_stab::Tableau::from_outputs(all(xs), all(zs));
+        Ok(Tableau {
+            inner: inner.map_err(err)?,
+        })
+    }
+    /// A tableau whose Z outputs are these stabilizers.
+    #[staticmethod]
+    #[pyo3(signature = (stabilizers, *, allow_redundant = false, allow_underconstrained = false))]
+    fn from_stabilizers(
+        stabilizers: Vec<PauliString>,
+        allow_redundant: bool,
+        allow_underconstrained: bool,
+    ) -> PyResult<Tableau> {
+        let all: Vec<_> = stabilizers.into_iter().map(|p| p.inner).collect();
+        let inner =
+            rusq_stab::Tableau::from_stabilizers(&all, allow_redundant, allow_underconstrained);
+        Ok(Tableau {
+            inner: inner.map_err(err)?,
+        })
+    }
+
+    fn x_output(&self, target: usize) -> PyResult<PauliString> {
+        let inner = self.inner.x_output(self.check(target)?).clone();
+        Ok(PauliString { inner })
+    }
+    fn y_output(&self, target: usize) -> PyResult<PauliString> {
+        let inner = self.inner.y_output(self.check(target)?);
+        Ok(PauliString { inner })
+    }
+    fn z_output(&self, target: usize) -> PyResult<PauliString> {
+        let inner = self.inner.z_output(self.check(target)?).clone();
+        Ok(PauliString { inner })
+    }
+    /// The Z outputs: stabilizers of the state it makes from all qubits in |0>.
+    fn to_stabilizers(&self) -> PyResult<Vec<PauliString>> {
+        (0..self.inner.num_qubits())
+            .map(|q| self.z_output(q))
+            .collect()
+    }
+    /// A circuit of H, S, S_DAG, CX, X and Z gates.
+    fn to_circuit(&self) -> Circuit {
+        Circuit {
+            inner: self.inner.to_circuit(),
+        }
+    }
+    fn inverse(&self) -> Tableau {
+        Tableau {
+            inner: self.inner.inverse(),
+        }
+    }
+    /// First this operation, then `second`.
+    fn then(&self, second: &Tableau) -> PyResult<Tableau> {
+        let inner = self.inner.then(&second.inner).map_err(err)?;
+        Ok(Tableau { inner })
+    }
+    /// `a * b` as matrices: first `b`, then `a`.
+    fn __mul__(&self, other: &Tableau) -> PyResult<Tableau> {
+        other.then(self)
+    }
+    /// What the operation turns a Pauli string into.
+    fn __call__(&self, pauli_string: &PauliString) -> PyResult<PauliString> {
+        let inner = self.inner.apply(&pauli_string.inner).map_err(err)?;
+        Ok(PauliString { inner })
+    }
+    fn __len__(&self) -> usize {
+        self.inner.num_qubits()
+    }
+    fn __eq__(&self, other: &Tableau) -> bool {
+        self.inner == other.inner
+    }
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+    fn __repr__(&self) -> String {
+        format!("<rusq.Tableau\n{}>", self.inner)
     }
 }
 
@@ -860,7 +1367,7 @@ fn estimate<'py>(
     threads: Option<usize>,
     enable_correlations: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let seed = seed.unwrap_or_else(clock_seed);
+    let seed = seed.unwrap_or_else(random_seed);
     let threads = threads.unwrap_or_else(all_cores);
     let c = &circuit.inner;
     let errors = py
@@ -992,6 +1499,9 @@ fn rusq(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<DetectorSampler>()?;
     m.add_class::<MeasurementSampler>()?;
     m.add_class::<DetectorErrorModel>()?;
+    m.add_class::<Diagram>()?;
+    m.add_class::<PauliString>()?;
+    m.add_class::<Tableau>()?;
     m.add_class::<ExplainedError>()?;
     m.add_class::<CircuitErrorLocation>()?;
     m.add_class::<Matching>()?;

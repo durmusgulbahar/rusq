@@ -19,5 +19,5 @@ crate-type = ["cdylib"]
 [dependencies]
 rusq_stab = { path = "../rusq_stab" }
 rusq_decode = { path = "../rusq_decode" }
-pyo3 = "0.30"
+pyo3 = { version = "0.30", features = ["num-complex"] }
 numpy = "0.30"

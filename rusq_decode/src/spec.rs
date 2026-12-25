@@ -53,8 +53,8 @@ const DECODERS: &[(&str, &[&str])] = &[
 /// option that is set, sorted.
 ///
 /// ```
-/// let spec: rusq_decode::DecoderSpec = "bposd osd_order=5 max_iter=30".parse().unwrap();
-/// assert_eq!(spec.to_string(), "bposd max_iter=30 osd_order=5");
+/// let spec: rusq_decode::DecoderSpec = "bposd osd_method=osd_cs max_iter=30".parse().unwrap();
+/// assert_eq!(spec.to_string(), "bposd max_iter=30 osd_method=osd_cs");
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecoderSpec {
