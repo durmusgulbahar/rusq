@@ -90,6 +90,7 @@ rusq.estimate(c, 1_000_000, seed=1)   # sample + decode in Rust: {'errors': ...,
 | **Noise** | Depolarizing, bit flip, phase flip, amplitude damping (T1), phase damping (T2) |
 | **Compilation** | Peephole optimizer · `PassManager` · coupling maps (linear, ring, grid, full) · layout & SWAP routing · OpenQASM 3.0 export |
 | **Algorithms** | QFT / inverse QFT · Grover · QAOA MaxCut (parameterised) |
+| **Error correction** | Stim-compatible circuits, sampling and detector error models · code generators (repetition, surface, color, CSS, bivariate bicycle) · matching, correlated matching, BP+OSD and Relay-BP decoders · leakage · command line and Python |
 | **Execution** | `QuantumProvider` trait · local simulator provider · IBM Quantum Platform (Sampler V2 REST API; needs ISA circuits, not yet verified live) |
 | **Visualisation** | ASCII circuit drawer |
 
@@ -131,8 +132,7 @@ cargo run -p rusq_cli                           # run the demo binary
 
 ## Roadmap
 
-Surface-code generators, MWPM decoding, a stabilizer simulator, Python
-bindings and more — see [ROADMAP.md](ROADMAP.md).
+What is done and what is planned: [ROADMAP.md](ROADMAP.md).
 
 ## Reference SDKs
 

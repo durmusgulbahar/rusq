@@ -3,7 +3,7 @@
 Rusq aims to be a fast, type-safe, Rust-native quantum computing SDK with a
 first-class focus on **quantum error correction (QEC)** research.
 
-Status legend: `[x]` done · `[~]` in progress · `[ ]` todo
+Status legend: `[x]` done · `[~]` in progress · `[ ]` todo. Checked against the code on 2026-12-25.
 
 ---
 
@@ -17,11 +17,13 @@ Goal: anyone can clone, build, test, and understand the project.
 - [x] Rewrite `README.md` (what/why, quick start, crate map, feature matrix, status)
 - [x] `CONTRIBUTING.md`
 - [ ] `CODE_OF_CONDUCT.md`, issue/PR templates
-- [x] GitHub Actions CI: `fmt --check`, `clippy -D warnings`, `test` (single job)
+- [x] GitHub Actions CI: `fmt --check`, `clippy -D warnings`, `test`, the oldest supported Rust (1.88), the Python package on Linux and macOS
+- [ ] CI for the Rust crates on macOS and Windows
 - [x] Zero clippy warnings across the workspace
 - [x] `.gitignore`: `.DS_Store`; untrack committed `.DS_Store` files
-- [~] Move personal notes / screenshots out of the repo root (notes now in `docs/reports/`; screenshots and `mwpm.jsx` still in root)
-- [ ] Turn demo code in `rusq_cli` into proper `examples/` (one file per demo)
+- [~] Move personal notes / screenshots out of the repo root (notes now in `docs/reports/`; two screenshots still in root)
+- [~] Turn demo code in `rusq_cli` into proper `examples/` (`quickstart`, `draw_demo` and `rep3` are; `main.rs`, `sim.rs`, `sim_test.rs` and `optimizer.rs` are not)
+- [ ] `NOTICE` for the ported code (PyMatching, `ldpc`, `relay-bp`, Stim's formats)
 - [x] `CHANGELOG.md` (Keep a Changelog format)
 
 ## Phase 1 — Correctness & robustness of the core
@@ -64,21 +66,27 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
 
 ## Phase 3 — QEC toolkit (thesis core)
 
-- [ ] `rusq_qec` crate
-- [ ] Code library: 3-qubit bit/phase flip, Shor 9-qubit, Steane 7-qubit
-- [ ] `SurfaceCode::rotated(d)` / `SurfaceCode::unrotated(d)` circuit generators (memory experiments, `rounds` parameter)
-- [ ] Detector / observable annotations (syndrome differences between rounds)
-- [ ] Circuit-level noise models (gate, measurement, idle, reset errors)
-- [ ] Modular decoders: one `Decoder` trait + one shared decoder test suite run against every implementation
-  - [ ] **Rust-native port of PyMatching 2 (sparse blossom)** as the first decoder. No Python. Decided 2026-12-16 after fusion-blossom measured 12-46x slower than PyMatching; see `docs/benchmarks/2026-12-16-mwpm-fusion-vs-pymatching.md`
-  - [ ] Later algorithms plug into the same trait (lookup table, Union-Find, BP+OSD, Relay-BP for qLDPC, …)
-- [ ] Threshold experiment runner: sweep `p` and `d`, output CSV, plot logical vs physical error rate
+- [x] `rusq_stab`: `.stim` circuits, same behaviour as Stim
+- [x] Circuit generators: repetition, rotated and unrotated surface, color codes (`rusq_stab::generate`, the same circuits as `stim.Circuit.generated`)
+- [x] CSS codes from parity checks, bivariate bicycle and hypergraph-product codes, memory circuits for any CSS code (`rusq_stab::css`)
+- [ ] Ready-made small codes: Shor 9-qubit, Steane 7-qubit (possible today through `css` with their parity checks)
+- [x] Detector / observable annotations, detector error models bit-identical to Stim's, loop folding
+- [x] Circuit-level noise: gate, measurement, idle and reset errors, leakage
+- [x] Modular decoders: one `Decoder` trait
+  - [x] Matching: Rust port of PyMatching 2's sparse blossom, plain and correlated ([`rust_matching`](https://github.com/durmusgulbahar/rust_matching))
+  - [x] BP+OSD (port of `ldpc`) and Relay-BP (port of IBM's `relay-bp`)
+  - [ ] Lookup table, Union-Find
+- [ ] Analysis: shortest graphlike error, search for undetectable logical errors, explaining errors
+- [ ] Experiment runner: sweep `p` and `d`, stop after enough errors, write results to a file and resume
+- [ ] Diagrams of `.stim` circuits
 - [ ] Port the `mwpm.jsx` visualizer into `examples/` or a docs site
 
 ## Phase 4 — Performance
 
-- [ ] **Stabilizer (Clifford) simulator** (CHP / tableau) — mandatory for surface codes with d ≥ 5 (statevector cannot scale)
-- [ ] Criterion benchmarks (`benches/`) + published comparison against the main sources (Qiskit Aer, Stim, PECOS, Deltakit) in `docs/benchmarks/`
+- [x] Stabilizer (tableau) simulator and Pauli frame simulator
+- [x] SIMD in the frame simulator (NEON, SSE2; AVX2 when built for it)
+- [x] Comparisons with Stim, PyMatching, `ldpc`, `relay-bp` and Qiskit Aer (`benchmarks/`, results in `docs/`)
+- [ ] One reproducible benchmark suite: time and peak memory, one and many threads, Linux and macOS
 - [ ] SIMD / chunked parallel gate kernels for large statevectors
 - [ ] Gate fusion pass
 - [ ] Optional GPU backend (feature-gated)
@@ -93,8 +101,11 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
 
 ## Phase 6 — Ecosystem & release
 
-- [ ] Python bindings via PyO3 + maturin (`pip install rusq`) — biggest adoption lever
+- [x] Python bindings of the QEC layer (`rusq_py`, PyO3 + maturin; not on PyPI)
+- [ ] `PauliString` and `Tableau` in Python
+- [ ] Python bindings of the circuit layer
 - [ ] `rusq` facade crate re-exporting all sub-crates
-- [ ] Real CLI (`rusq run circuit.qasm --shots 1000 --noise depolarizing:0.01`) with `clap`
-- [ ] Docs site (mdBook): tutorials (Bell, Grover, QAOA, repetition code, surface code)
-- [ ] Publish to crates.io (v0.1.0), semantic versioning
+- [x] Command line for the QEC layer: `rusq gen`, `sample`, `detect`, `analyze_errors`, `convert`, `predict`, `count_mistakes`, `estimate`, `stats`
+- [ ] User guide: from a circuit to a logical error rate; tutorials
+- [ ] A new name: `rusq` is taken on crates.io (the author picks it)
+- [ ] Publish to crates.io and PyPI once mature: see the criteria in [docs/reports/cargo-crate-open-source-roadmap.md](docs/reports/cargo-crate-open-source-roadmap.md)
