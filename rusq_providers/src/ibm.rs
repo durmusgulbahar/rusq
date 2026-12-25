@@ -10,10 +10,10 @@
 //! ## Any circuit can be submitted
 //! IBM hardware rejects circuits that are not written in the device's own gates and
 //! connections ("ISA circuits"). [`IbmQuantumProvider`] asks for the configuration of the
-//! device and translates with [`rusq_transpile::for_device`], which also chooses the qubits.
-//! It looks only at the connections, not at the error rates of the qubits. To choose them
-//! yourself, write the circuit with their numbers and with gates only on connected qubits:
-//! then they stay. Noise channels and free parameters are errors.
+//! device and its latest calibration, and translates with [`rusq_transpile::for_device`]: the
+//! circuit goes to the qubits where it most likely succeeds, and never to broken ones. To
+//! choose the qubits yourself, use [`IbmQuantumProvider::with_layout`]. Noise channels and
+//! free parameters are errors.
 //!
 //! ## Not yet verified against a live account
 //! Endpoints, headers, bodies and status values follow IBM's REST API reference and its
@@ -43,12 +43,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use rusq_core::{Gate, QuantumCircuit, RusqError};
 use rusq_qasm::{DeviceQasm3Generator, QuantumBackend};
 use rusq_sim::SimulationResult;
-use rusq_transpile::{CouplingMap, TwoQubitGate, for_device};
+use rusq_transpile::{CouplingMap, Device, ErrorRates, TwoQubitGate, for_device};
 
 use crate::{JobId, JobStatus, ProviderError, QuantumProvider, hex_to_bits};
 
@@ -79,6 +80,46 @@ struct Configuration {
     n_qubits: usize,
     basis_gates: Vec<String>,
     coupling_map: Vec<[usize; 2]>,
+}
+
+/// The latest calibration of a device (`/backends/{id}/properties`).
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Properties {
+    qubits: Vec<Vec<Parameter>>,
+    gates: Vec<GateProperties>,
+}
+
+#[derive(Deserialize)]
+struct GateProperties {
+    gate: String,
+    qubits: Vec<usize>,
+    parameters: Vec<Parameter>,
+}
+
+#[derive(Deserialize)]
+struct Parameter {
+    name: String,
+    value: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct DeviceList {
+    devices: Vec<ListedDevice>,
+}
+
+#[derive(Deserialize)]
+struct ListedDevice {
+    name: String,
+    status: DeviceStatus,
+    queue_length: usize,
+    #[serde(default)]
+    qubits: usize,
+}
+
+#[derive(Deserialize)]
+struct DeviceStatus {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -119,6 +160,17 @@ struct RegisterData {
 
 // ─── IbmQuantumProvider ───────────────────────────────────────────────────
 
+/// One of the devices of an instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IbmDevice {
+    pub name: String,
+    pub num_qubits: usize,
+    /// `online`, or for example `paused`.
+    pub status: String,
+    /// Jobs that wait.
+    pub queue_length: usize,
+}
+
 /// IBM Quantum hardware via the IBM Quantum Platform REST API (Sampler V2).
 ///
 /// Translates circuits for the device, submits them to the Sampler primitive as
@@ -131,6 +183,7 @@ pub struct IbmQuantumProvider {
     api_base: String,
     poll_interval: Duration,
     max_polls: usize,
+    layout: Option<Vec<usize>>,
     client: reqwest::blocking::Client,
     /// Cached IAM bearer token and the moment it expires.
     token: Mutex<Option<(String, Instant)>>,
@@ -158,6 +211,7 @@ impl IbmQuantumProvider {
             api_base: api_base.into(),
             poll_interval: Duration::from_secs(DEFAULT_POLL_INTERVAL_SECS),
             max_polls: DEFAULT_MAX_POLLS,
+            layout: None,
             client: reqwest::blocking::Client::new(),
             token: Mutex::new(None),
         }
@@ -175,6 +229,48 @@ impl IbmQuantumProvider {
         self
     }
 
+    /// Start on these qubits of the device, one for each qubit of the circuit, instead of the
+    /// best ones.
+    pub fn with_layout(mut self, layout: Vec<usize>) -> Self {
+        self.layout = Some(layout);
+        self
+    }
+
+    /// Use other addresses for the login and for the API, for example those of a test server.
+    pub fn with_urls(mut self, login: impl Into<String>, api: impl Into<String>) -> Self {
+        self.iam_url = login.into();
+        self.api_base = api.into();
+        self
+    }
+
+    /// The devices of the instance.
+    pub fn devices(&self) -> Result<Vec<IbmDevice>, ProviderError> {
+        let list: DeviceList = self.get("/backends")?;
+        let devices = list.devices.into_iter().map(|d| IbmDevice {
+            name: d.name,
+            num_qubits: d.qubits,
+            status: d.status.name,
+            queue_length: d.queue_length,
+        });
+        Ok(devices.collect())
+    }
+
+    /// The gates and connections of the device, and its error rates in the latest calibration.
+    pub fn device(&self) -> Result<Device, ProviderError> {
+        if !is_path_segment(&self.backend) {
+            return Err(ProviderError::Device(format!(
+                "{:?} is not the name of a device",
+                self.backend
+            )));
+        }
+        let path = format!("/backends/{}", self.backend);
+        let configuration = self.get(&format!("{path}/configuration"))?;
+        let mut device = read_configuration(&configuration)?;
+        let properties: Properties = self.get(&format!("{path}/properties"))?;
+        device.errors = read_errors(&properties, device.two_qubit);
+        Ok(device)
+    }
+
     // ── Internal ─────────────────────────────────────────────────────────
 
     /// A valid IAM bearer token, fetching a new one only when needed.
@@ -186,17 +282,14 @@ impl IbmQuantumProvider {
             return Ok(token.clone());
         }
 
-        let resp: IamTokenResponse = self
-            .client
-            .post(&self.iam_url)
-            .form(&[
-                ("grant_type", "urn:ibm:params:oauth:grant-type:apikey"),
-                ("apikey", self.api_key.as_str()),
-            ])
-            .send()?
-            .error_for_status()
-            .map_err(|e| ProviderError::Auth(e.to_string()))?
-            .json()?;
+        let request = self.client.post(&self.iam_url).form(&[
+            ("grant_type", "urn:ibm:params:oauth:grant-type:apikey"),
+            ("apikey", self.api_key.as_str()),
+        ]);
+        let resp: IamTokenResponse = answer(request).map_err(|e| match e {
+            ProviderError::Refused(why) => ProviderError::Auth(why),
+            other => other,
+        })?;
 
         let expires = Instant::now() + Duration::from_secs(resp.expires_in);
         *cached = Some((resp.access_token.clone(), expires));
@@ -218,21 +311,8 @@ impl IbmQuantumProvider {
             .header("Accept", "application/json"))
     }
 
-    /// The connections of the device and its two-qubit gate, as they are now.
-    fn device(&self) -> Result<(CouplingMap, TwoQubitGate), ProviderError> {
-        if !is_path_segment(&self.backend) {
-            return Err(ProviderError::Device(format!(
-                "{:?} is not the name of a device",
-                self.backend
-            )));
-        }
-        let path = format!("/backends/{}/configuration", self.backend);
-        let configuration: Configuration = self
-            .request(reqwest::Method::GET, &path)?
-            .send()?
-            .error_for_status()?
-            .json()?;
-        read_configuration(&configuration)
+    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ProviderError> {
+        answer(self.request(reqwest::Method::GET, path)?)
     }
 
     /// JSON body for a Sampler V2 job running `circuit`, which is already translated for
@@ -256,7 +336,20 @@ impl IbmQuantumProvider {
     }
 }
 
-fn read_configuration(c: &Configuration) -> Result<(CouplingMap, TwoQubitGate), ProviderError> {
+/// Sends the request and reads the answer. If IBM refuses, the error is what IBM says.
+fn answer<T: DeserializeOwned>(
+    request: reqwest::blocking::RequestBuilder,
+) -> Result<T, ProviderError> {
+    let response = request.send()?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().unwrap_or_default();
+        return Err(ProviderError::Refused(format!("{status}: {text}")));
+    }
+    Ok(response.json()?)
+}
+
+fn read_configuration(c: &Configuration) -> Result<Device, ProviderError> {
     let has = |name: &str| c.basis_gates.iter().any(|g| g == name);
     let two_qubit = match (["rz", "sx", "x"].into_iter().all(has), has("cz"), has("cx")) {
         (true, true, _) => TwoQubitGate::Cz,
@@ -278,7 +371,46 @@ fn read_configuration(c: &Configuration) -> Result<(CouplingMap, TwoQubitGate), 
         }
         coupling_map.add_edge(a, b);
     }
-    Ok((coupling_map, two_qubit))
+    Ok(Device::new(coupling_map, two_qubit))
+}
+
+/// `None` if there is no calibration. Parts that are not in it, or not operational, count as
+/// broken.
+fn read_errors(properties: &Properties, two_qubit: TwoQubitGate) -> Option<ErrorRates> {
+    if properties.qubits.is_empty() && properties.gates.is_empty() {
+        return None;
+    }
+    let read = |parameters: &[Parameter], name: &str| -> Option<f64> {
+        let find = |name| parameters.iter().find(|p| p.name == name);
+        let works = find("operational").is_none_or(|p| p.value != Some(0.0));
+        find(name)?.value.filter(|_| works)
+    };
+    let two_qubit = match two_qubit {
+        TwoQubitGate::Cz => "cz",
+        TwoQubitGate::Cx => "cx",
+    };
+    let mut errors = ErrorRates::default();
+    for (q, parameters) in properties.qubits.iter().enumerate() {
+        errors
+            .readout
+            .extend(read(parameters, "readout_error").map(|e| (q, e)));
+    }
+    for gate in &properties.gates {
+        // What is not known counts as an error of 1.
+        let error = read(&gate.parameters, "gate_error").unwrap_or(1.0);
+        match gate.qubits[..] {
+            [q] if gate.gate == "sx" => {
+                errors.one_qubit.insert(q, error);
+            }
+            // Both directions can be listed: the worse one counts.
+            [a, b] if gate.gate == two_qubit => {
+                let known = errors.two_qubit.entry((a.min(b), a.max(b))).or_insert(0.0);
+                *known = known.max(error);
+            }
+            _ => {}
+        }
+    }
+    Some(errors)
 }
 
 /// Fails if a device cannot run the circuit in any translation. (Noise channels would be
@@ -369,25 +501,15 @@ fn job_path(job_id: &JobId) -> Result<String, ProviderError> {
 impl QuantumProvider for IbmQuantumProvider {
     fn submit(&self, circuit: &QuantumCircuit, shots: usize) -> Result<JobId, ProviderError> {
         check_runs_on_hardware(circuit)?;
-        let (coupling_map, two_qubit) = self.device()?;
-        let native = for_device(circuit, coupling_map, two_qubit)?.circuit;
+        let native = for_device(circuit, &self.device()?, self.layout.as_deref())?.circuit;
         let body = self.job_body(&native, shots)?;
-        let created: JobCreated = self
-            .request(reqwest::Method::POST, "/jobs")?
-            .json(&body)
-            .send()?
-            .error_for_status()
-            .map_err(|e| ProviderError::Submission(e.to_string()))?
-            .json()?;
+        let request = self.request(reqwest::Method::POST, "/jobs")?;
+        let created: JobCreated = answer(request.json(&body))?;
         Ok(JobId(created.id))
     }
 
     fn status(&self, job_id: &JobId) -> Result<JobStatus, ProviderError> {
-        let details: JobDetails = self
-            .request(reqwest::Method::GET, &job_path(job_id)?)?
-            .send()?
-            .error_for_status()?
-            .json()?;
+        let details: JobDetails = self.get(&job_path(job_id)?)?;
         Ok(parse_status(details))
     }
 
@@ -396,14 +518,7 @@ impl QuantumProvider for IbmQuantumProvider {
         for attempt in 0..self.max_polls {
             match self.status(job_id)? {
                 JobStatus::Completed => {
-                    let raw: JobResults = self
-                        .request(
-                            reqwest::Method::GET,
-                            &format!("{}/results", job_path(job_id)?),
-                        )?
-                        .send()?
-                        .error_for_status()?
-                        .json()?;
+                    let raw = self.get(&format!("{}/results", job_path(job_id)?))?;
                     return parse_results(raw);
                 }
                 JobStatus::Failed(msg) => return Err(ProviderError::JobFailed(msg)),
@@ -566,10 +681,11 @@ mod tests {
         let line = json!([[0, 1], [1, 0], [1, 2], [2, 1], [2, 3], [3, 2]]);
         let heron = ["cz", "id", "rx", "rz", "rzz", "sx", "x", "xslow"];
         let read = |gates: &[&str], map| read_configuration(&configuration(gates, map));
-        let expected = (CouplingMap::linear(4), TwoQubitGate::Cz);
-        assert_eq!(read(&heron, line.clone()).unwrap(), expected);
+        let expected = |gate| Device::new(CouplingMap::linear(4), gate);
+        let device = read(&heron, line.clone()).unwrap();
+        assert_eq!(device, expected(TwoQubitGate::Cz));
         let older = read(&["id", "rz", "sx", "x", "cx", "reset"], line.clone());
-        assert_eq!(older.unwrap(), (CouplingMap::linear(4), TwoQubitGate::Cx));
+        assert_eq!(older.unwrap(), expected(TwoQubitGate::Cx));
         for gates in [&["ecr", "id", "rz", "sx", "x"][..], &["cz", "rz", "x"], &[]] {
             let error = read(gates, line.clone()).unwrap_err();
             assert!(matches!(error, ProviderError::Device(_)), "{error}");
@@ -578,14 +694,58 @@ mod tests {
         assert!(matches!(error, ProviderError::Device(_)), "{error}");
     }
 
+    fn gate(name: &str, qubits: &[usize], error: Value) -> Value {
+        json!({ "gate": name, "qubits": qubits, "name": "any", "parameters": [
+            { "date": "2021-07-05T06:44:33Z", "name": "gate_length", "unit": "ns", "value": 84 },
+            { "date": "2021-07-05T06:44:33Z", "name": "gate_error", "unit": "", "value": error }] })
+    }
+
+    fn qubit(readout_error: f64, operational: f64) -> Value {
+        json!([{ "name": "T1", "unit": "us", "value": 48.8 },
+            { "name": "readout_error", "unit": "", "value": readout_error },
+            { "name": "operational", "unit": "", "value": operational }])
+    }
+
+    #[test]
+    fn calibrations_of_devices() {
+        let read = |json| read_errors(&serde_json::from_value(json).unwrap(), TwoQubitGate::Cz);
+        assert_eq!(read(json!({})), None);
+        let errors = read(json!({ "backend_name": "ibm_test",
+            "qubits": [qubit(0.01, 1.0), qubit(0.02, 0.0), [{ "name": "readout_error", "value": 0.03 }], []],
+            "gates": [
+                gate("sx", &[0], json!(0.001)), gate("x", &[0], json!(0.5)),
+                gate("sx", &[1], json!(null)), gate("rz", &[2], json!(0)),
+                gate("cz", &[1, 0], json!(0.004)), gate("cz", &[0, 1], json!(0.003)),
+                gate("cz", &[1, 2], json!(1)), gate("rzz", &[2, 3], json!(0.002)),
+                gate("cx", &[2, 3], json!(0.002)),
+                { "gate": "cz", "qubits": [2, 3], "parameters": [
+                    { "name": "gate_error", "value": 0.002 }, { "name": "operational", "value": 0 }] },
+            ] }));
+        let expected = ErrorRates {
+            one_qubit: [(0, 0.001), (1, 1.0)].into(),
+            readout: [(0, 0.01), (2, 0.03)].into(),
+            two_qubit: [((0, 1), 0.004), ((1, 2), 1.0), ((2, 3), 1.0)].into(),
+        };
+        assert_eq!(errors, Some(expected));
+    }
+
     /// Answers one request after the other with these bodies, and returns the requests.
     fn serve(answers: Vec<Value>) -> (String, thread::JoinHandle<Vec<String>>) {
+        serve_with("200 OK", answers)
+    }
+
+    fn serve_with(
+        last_status: &'static str,
+        answers: Vec<Value>,
+    ) -> (String, thread::JoinHandle<Vec<String>>) {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let server = thread::spawn(move || {
             let mut requests = Vec::new();
-            for answer in answers {
+            let last = answers.len() - 1;
+            for (k, answer) in answers.into_iter().enumerate() {
+                let status = if k == last { last_status } else { "200 OK" };
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut request = String::new();
@@ -603,7 +763,7 @@ mod tests {
                 let answer = answer.to_string();
                 write!(
                     stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
                      Content-Length: {}\r\nConnection: close\r\n\r\n{answer}",
                     answer.len()
                 )
@@ -614,14 +774,29 @@ mod tests {
         (address, server)
     }
 
+    fn line_of_four() -> Value {
+        json!({ "backend_name": "ibm_test", "n_qubits": 4, "coords": [[1, 1]],
+                "basis_gates": ["cz", "id", "rx", "rz", "rzz", "sx", "x", "xslow"],
+                "coupling_map": [[0, 1], [1, 0], [1, 2], [2, 1], [2, 3], [3, 2]] })
+    }
+
+    /// The best connection is the one between 0 and 1. (Without the error rates, the circuit goes to 2 and 3.)
+    fn calibration_of_four() -> Value {
+        json!({ "backend_name": "ibm_test",
+                "qubits": [qubit(0.01, 1.0), qubit(0.01, 1.0), qubit(0.01, 1.0), qubit(0.01, 1.0)],
+                "gates": [gate("sx", &[0], json!(1e-4)), gate("sx", &[1], json!(1e-4)),
+                    gate("sx", &[2], json!(1e-4)), gate("sx", &[3], json!(1e-4)),
+                    gate("cz", &[0, 1], json!(0.002)), gate("cz", &[1, 2], json!(1)),
+                    gate("cz", &[2, 3], json!(0.01))] })
+    }
+
     /// A job from the circuit to the counts, with answers like those in IBM's documentation.
     #[test]
     fn a_job_from_start_to_end() {
         let (address, server) = serve(vec![
             json!({ "access_token": "TOKEN", "expires_in": 3600, "token_type": "Bearer" }),
-            json!({ "backend_name": "ibm_test", "n_qubits": 4, "coords": [[1, 1]],
-                "basis_gates": ["cz", "id", "rx", "rz", "rzz", "sx", "x", "xslow"],
-                "coupling_map": [[0, 1], [1, 0], [1, 2], [2, 1], [2, 3], [3, 2]] }),
+            line_of_four(),
+            calibration_of_four(),
             json!({ "id": "c5dge2d3rn7breq27i9g", "backend": "ibm_test" }),
             json!({ "id": "c5dge2d3rn7breq27i9g", "status": "Queued" }),
             json!({ "id": "c5dge2d3rn7breq27i9g", "status": "Completed",
@@ -629,10 +804,12 @@ mod tests {
             json!({ "results": [{ "data": { "c": {
                 "samples": ["0x0", "0x3", "0x3"], "num_bits": 2 } }, "metadata": {} }] }),
         ]);
-        let mut provider =
-            IbmQuantumProvider::new("KEY", "crn:test", "ibm_test").with_poll_interval(0);
-        provider.iam_url = format!("{address}/identity/token");
-        provider.api_base = format!("{address}/api/v1");
+        let provider = IbmQuantumProvider::new("KEY", "crn:test", "ibm_test")
+            .with_poll_interval(0)
+            .with_urls(
+                format!("{address}/identity/token"),
+                format!("{address}/api/v1"),
+            );
 
         let mut qc = QuantumCircuit::new();
         qc.add_register("q", 3);
@@ -656,6 +833,7 @@ mod tests {
             [
                 "POST /identity/token HTTP/1.1",
                 "GET /api/v1/backends/ibm_test/configuration HTTP/1.1",
+                "GET /api/v1/backends/ibm_test/properties HTTP/1.1",
                 "POST /api/v1/jobs HTTP/1.1",
                 job,
                 job,
@@ -675,10 +853,18 @@ mod tests {
         }
 
         // The program is the circuit, in the gates and on the qubits of the device.
-        let body: Value = serde_json::from_str(requests[2].lines().last().unwrap()).unwrap();
+        let body: Value = serde_json::from_str(requests[3].lines().last().unwrap()).unwrap();
         assert_eq!(body["params"]["pubs"][0][2], 3);
         let program = body["params"]["pubs"][0][0].as_str().unwrap();
         assert!(!program.contains("qubit["), "{program}");
+        assert!(
+            program.contains("$0, $1") || program.contains("$1, $0"),
+            "{program}"
+        );
+        assert!(
+            !program.contains("$2") && !program.contains("$3"),
+            "{program}"
+        );
         let sent = rusq_qasm::parse(program).unwrap();
         let names: Vec<String> = sent.count_ops().into_keys().collect();
         assert_eq!(names, ["cz", "measure", "rz", "sx"]);
@@ -688,6 +874,83 @@ mod tests {
             "{ideal:?}"
         );
         assert_eq!(ideal.counts.len(), 2);
+    }
+
+    #[test]
+    fn a_layout_from_the_user_stays() {
+        let (address, server) = serve(vec![
+            json!({ "access_token": "TOKEN", "expires_in": 3600 }),
+            line_of_four(),
+            calibration_of_four(),
+            json!({ "id": "abc" }),
+        ]);
+        let provider = IbmQuantumProvider::new("KEY", "crn:test", "ibm_test")
+            .with_urls(&address, &address)
+            .with_layout(vec![3, 2]);
+        let mut qc = QuantumCircuit::new();
+        qc.add_register("q", 2);
+        qc.h(0);
+        qc.cx(0, 1);
+        qc.measure_all();
+        assert_eq!(provider.submit(&qc, 10).unwrap(), JobId("abc".into()));
+        let requests = server.join().unwrap();
+        let program = requests[3].lines().last().unwrap();
+        assert!(program.contains("c[0] = measure $3;"), "{program}");
+        assert!(program.contains("c[1] = measure $2;"), "{program}");
+    }
+
+    #[test]
+    fn the_devices_of_an_instance() {
+        let (address, server) = serve(vec![
+            json!({ "access_token": "TOKEN", "expires_in": 3600 }),
+            json!({ "devices": [
+                { "name": "ibm_a", "status": { "name": "online" }, "is_simulator": false,
+                    "qubits": 156, "clops": null, "queue_length": 7 },
+                { "name": "ibm_b", "status": { "name": "paused", "reason": "Maintenance" },
+                    "qubits": 133, "queue_length": 0 }] }),
+        ]);
+        let provider = IbmQuantumProvider::new("KEY", "crn:test", "").with_urls(&address, &address);
+        let devices = provider.devices().unwrap();
+        let device = |name: &str, num_qubits, status: &str, queue_length| IbmDevice {
+            name: name.into(),
+            num_qubits,
+            status: status.into(),
+            queue_length,
+        };
+        let expected = [
+            device("ibm_a", 156, "online", 7),
+            device("ibm_b", 133, "paused", 0),
+        ];
+        assert_eq!(devices, expected);
+        assert!(server.join().unwrap()[1].starts_with("GET /backends HTTP/1.1"));
+    }
+
+    /// The error says what the service says, but not the key.
+    #[test]
+    fn what_ibm_says_is_in_the_error() {
+        let refuse = |status, before: Vec<Value>| {
+            let why =
+                json!({ "errors": [{ "code": 1217, "message": "Session has been closed." }] });
+            let (address, server) = serve_with(status, [before, vec![why]].concat());
+            let provider = IbmQuantumProvider::new("SECRET", "crn:test", "ibm_test")
+                .with_urls(&address, &address);
+            let error = provider.status(&JobId("abc".into())).unwrap_err();
+            server.join().unwrap();
+            assert!(
+                error.to_string().contains("Session has been closed."),
+                "{error}"
+            );
+            assert!(!format!("{error:?}").contains("SECRET"), "{error:?}");
+            error
+        };
+        let error = refuse("400 Bad Request", vec![]);
+        assert!(matches!(error, ProviderError::Auth(_)), "{error}");
+        let token = json!({ "access_token": "TOKEN", "expires_in": 3600 });
+        let error = refuse("409 Conflict", vec![token]);
+        assert!(
+            matches!(&error, ProviderError::Refused(why) if why.starts_with("409")),
+            "{error}"
+        );
     }
 
     /// Nothing is sent for circuits that no device can run.

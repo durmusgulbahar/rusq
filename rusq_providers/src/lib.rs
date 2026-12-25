@@ -1,7 +1,7 @@
 pub mod ibm;
 pub mod local;
 
-pub use ibm::IbmQuantumProvider;
+pub use ibm::{IbmDevice, IbmQuantumProvider};
 pub use local::LocalSimulatorProvider;
 
 use rusq_core::{QuantumCircuit, RusqError};
@@ -21,8 +21,9 @@ pub enum ProviderError {
     #[error("Device not supported: {0}")]
     Device(String),
 
-    #[error("Job submission failed: {0}")]
-    Submission(String),
+    /// What the service says when it does not do what was asked.
+    #[error("Refused: {0}")]
+    Refused(String),
 
     #[error("Job failed on backend: {0}")]
     JobFailed(String),

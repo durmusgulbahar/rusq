@@ -1,7 +1,9 @@
 mod blocks;
+mod device;
 mod native;
 mod sabre;
 
+pub use device::{Device, ErrorRates};
 pub use native::{NativeGates, TwoQubitGate, for_device};
 pub use sabre::{Routed, SabreRouter};
 

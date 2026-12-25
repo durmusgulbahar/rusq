@@ -5,7 +5,9 @@ use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 use rusq_core::{Gate, QuantumCircuit, RusqError};
 use rusq_sim::{DensityMatrixSimulator, StatevectorSimulator};
-use rusq_transpile::{CouplingMap, Routed, SabreRouter, TranspilerPass, TwoQubitGate, for_device};
+use rusq_transpile::{
+    CouplingMap, Device, Routed, SabreRouter, TranspilerPass, TwoQubitGate, for_device,
+};
 use std::collections::BTreeMap;
 
 fn circuit(qubits: usize, bits: usize) -> QuantumCircuit {
@@ -183,7 +185,7 @@ fn layouts_say_where_the_qubits_are() {
             qc.instructions.extend(gates.instructions.clone());
             let routed = [
                 router(&device).route(&gates).unwrap(),
-                for_device(&gates, device.clone(), TwoQubitGate::Cx).unwrap(),
+                for_device(&gates, &Device::new(device.clone(), TwoQubitGate::Cx), None).unwrap(),
             ];
             for mut routed in routed {
                 let mut prepared = circuit(device.num_qubits, 0);
@@ -379,7 +381,7 @@ fn final_measurements_stay_at_the_end() {
 #[test]
 fn few_two_qubit_gates() {
     let count = |qc: &QuantumCircuit, device: CouplingMap| {
-        let out = for_device(qc, device, TwoQubitGate::Cz).unwrap();
+        let out = for_device(qc, &Device::new(device, TwoQubitGate::Cz), None).unwrap();
         out.circuit.count_ops()["cz"]
     };
     let mut chain = circuit(20, 0);

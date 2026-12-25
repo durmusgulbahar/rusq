@@ -99,7 +99,8 @@ All audit items A1–A7, B1–B5, C1–C5 and D1–D8 were fixed on 2026-12-05
 - [x] 1-qubit gate resynthesis
 - [x] SABRE layout & routing, two-qubit block resynthesis: fewer two-qubit gates than Qiskit's level 3 on average
 - [ ] Commutation-aware cancellation, cheaper gates with many controls
-- [ ] Avoiding qubits and connections with high errors (Qiskit does it); IBM's fractional gates (`rx`, `rzz`)
+- [x] The qubits and connections with the fewest errors, never broken ones
+- [ ] Errors of idle qubits (T1, T2) and of connections while routing; IBM's fractional gates (`rx`, `rzz`)
 - [ ] IBM provider: integration test behind a feature flag + env var token, async (`tokio`) variant
 - [ ] Additional providers (IonQ, AWS Braket) behind cargo features
 

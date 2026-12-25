@@ -89,22 +89,22 @@ impl QuantumProvider for LocalSimulatorProvider {
         let jobs = self.jobs.lock().unwrap();
         jobs.get(&job_id.0)
             .map(|j| j.status.clone())
-            .ok_or_else(|| ProviderError::Submission(format!("unknown job: {}", job_id)))
+            .ok_or_else(|| ProviderError::Refused(format!("unknown job: {}", job_id)))
     }
 
     fn result(&self, job_id: &JobId) -> Result<SimulationResult, ProviderError> {
         let mut jobs = self.jobs.lock().unwrap();
         let job = jobs
             .get_mut(&job_id.0)
-            .ok_or_else(|| ProviderError::Submission(format!("unknown job: {}", job_id)))?;
+            .ok_or_else(|| ProviderError::Refused(format!("unknown job: {}", job_id)))?;
         match &job.status {
             JobStatus::Completed => job
                 .result
                 .take()
-                .ok_or_else(|| ProviderError::Submission("result already consumed".into())),
+                .ok_or_else(|| ProviderError::Refused("result already consumed".into())),
             JobStatus::Failed(msg) => Err(ProviderError::JobFailed(msg.clone())),
             JobStatus::Cancelled => Err(ProviderError::JobFailed("job was cancelled".into())),
-            _ => Err(ProviderError::Submission("job not yet complete".into())),
+            _ => Err(ProviderError::Refused("job not yet complete".into())),
         }
     }
 }

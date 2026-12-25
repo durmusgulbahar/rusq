@@ -5,7 +5,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use rusq_core::{Gate, ParameterExpr, QuantumCircuit, RusqError, VirtualQubit};
 use rusq_sim::{DensityMatrixSimulator, StatevectorSimulator};
-use rusq_transpile::{CouplingMap, NativeGates, TranspilerPass, TwoQubitGate, for_device};
+use rusq_transpile::{CouplingMap, Device, NativeGates, TranspilerPass, TwoQubitGate, for_device};
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -402,7 +402,9 @@ fn circuits_for_devices() {
             }
             (0..6).for_each(|q| qc.measure(q, 5 - q));
             for two_qubit in BOTH {
-                let out = for_device(&qc, device.clone(), two_qubit).unwrap().circuit;
+                let out = for_device(&qc, &Device::new(device.clone(), two_qubit), None)
+                    .unwrap()
+                    .circuit;
                 assert_native(&out.instructions, two_qubit);
                 assert_connected(&out.instructions, &device);
                 assert_eq!((out.num_qubits, out.num_bits), (device.num_qubits, 6));
@@ -411,7 +413,9 @@ fn circuits_for_devices() {
                 // Some angles are 1e-9 or 1e-6 beside those that need fewer gates.
                 assert!(far.fold(0.0, f64::max) < 2e-6);
                 // Nothing is left to do.
-                let again = for_device(&out, device.clone(), two_qubit).unwrap().circuit;
+                let again = for_device(&out, &Device::new(device.clone(), two_qubit), None)
+                    .unwrap()
+                    .circuit;
                 assert_eq!(count(&again, "sx"), count(&out, "sx"));
             }
         }
@@ -437,7 +441,9 @@ fn corrections_after_measurements_on_a_device() {
     qc.u(4, -1.1, 0.8, -0.4);
     qc.measure(4, 2);
     for device in [CouplingMap::linear(5), CouplingMap::ring(6)] {
-        let out = for_device(&qc, device, TwoQubitGate::Cz).unwrap().circuit;
+        let out = for_device(&qc, &Device::new(device, TwoQubitGate::Cz), None)
+            .unwrap()
+            .circuit;
         let result = StatevectorSimulator.run(&out, 2_000).unwrap();
         assert!(result.counts.keys().all(|k| k.ends_with('0')), "{result:?}");
         assert_eq!(result.counts.len(), 4);
@@ -451,8 +457,8 @@ fn negligible_rotations() {
         let mut qc = circuit(3, 0);
         qc.cp(0, 1, angle);
         qc.rxx(1, 2, FRAC_PI_2 + angle);
-        let line = CouplingMap::linear(3);
-        let device = for_device(&qc, line, TwoQubitGate::Cz).unwrap();
+        let line = Device::new(CouplingMap::linear(3), TwoQubitGate::Cz);
+        let device = for_device(&qc, &line, None).unwrap();
         [
             count(&device.circuit, "cz"),
             count(&native(&qc, TwoQubitGate::Cz), "cz"),
@@ -466,18 +472,18 @@ fn negligible_rotations() {
 
 #[test]
 fn errors() {
-    let line = |n| CouplingMap::linear(n);
-    let error = |qc: &QuantumCircuit, device| for_device(qc, device, TwoQubitGate::Cz).unwrap_err();
+    let line = |n| Device::new(CouplingMap::linear(n), TwoQubitGate::Cz);
+    let error = |qc: &QuantumCircuit, device| for_device(qc, &device, None).unwrap_err();
     let mut qc = circuit(3, 0);
     qc.cx(0, 2);
     assert!(matches!(
         error(&qc, line(2)),
         RusqError::TooManyQubits(3, 2)
     ));
-    let apart = CouplingMap::new(3);
+    let apart = Device::new(CouplingMap::new(3), TwoQubitGate::Cz);
     assert!(matches!(error(&qc, apart), RusqError::InvalidLayout(_)));
     qc.cx(1, 1);
-    assert!(for_device(&qc, line(3), TwoQubitGate::Cz).is_err());
+    assert!(for_device(&qc, &line(3), None).is_err());
     let pass = NativeGates {
         two_qubit: TwoQubitGate::Cz,
     };

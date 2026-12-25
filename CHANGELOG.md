@@ -88,10 +88,15 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 - `rusq_transpile::for_device` and the pass `NativeGates`: any circuit in the gates of a
   device (RZ, SX, X and CZ or CX), on its connections. Angles can stay symbolic. The result
   is a `Routed`: the circuit, and where each qubit starts and ends.
+- `Device` and `ErrorRates`: if the error rates are known, circuits go to the qubits where
+  they most likely succeed, and never through broken connections or qubits.
+  `ErrorRates::success` estimates how often a circuit runs without an error.
 - `SabreRouter` chooses where the qubits start and inserts SWAPs (SABRE, with 20 trials). It
   prefers SWAPs right after a gate on the same two qubits, which cost one CX, not three.
 - Gates that follow each other on two qubits become at most three CX.
-- `IbmQuantumProvider` reads the configuration of the device and translates circuits for it.
+- `IbmQuantumProvider` reads the configuration and the calibration of the device and
+  translates circuits for it; `devices`, `device`, `with_layout`, `with_urls`; the example
+  `ibm` runs three circuits. Errors contain what IBM says.
   Noise channels and free parameters are errors; instances in Frankfurt (`eu-de`) work.
 - `rusq_qasm::DeviceQasm3Generator` writes qubits of a device (`$3`); `parse` reads them.
 

@@ -3,8 +3,10 @@
 //! Global phases are dropped, as nothing can measure them. Parameters stay symbolic.
 
 use crate::blocks::Blocks;
-use crate::{CouplingMap, OptimizationPass, Routed, SabreRouter, TranspilerPass};
+use crate::device::move_to_best_qubits;
+use crate::{Device, OptimizationPass, Routed, SabreRouter, TranspilerPass};
 use num_complex::Complex64;
+use rayon::prelude::*;
 use rusq_core::{Gate, IntoParamExpr, Matrix, ParameterExpr, QuantumCircuit, RusqError};
 use rusq_core::{Unitary, VirtualQubit};
 use std::collections::{BTreeMap, HashMap};
@@ -16,6 +18,9 @@ pub(crate) const EPSILON: f64 = 1e-12;
 
 /// Angles between two qubits smaller than this are not worth a two-qubit gate on a device.
 const NEGLIGIBLE: f64 = 1e-6;
+
+/// How many of the best routes are compared by their errors.
+const ROUTES: usize = 5;
 
 /// The two-qubit gate of a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,15 +53,19 @@ impl TranspilerPass for NativeGates {
 /// The circuit as a device can run it: only its gates, two-qubit gates only on connected
 /// qubits.
 ///
-/// [`SabreRouter`] chooses where the qubits start; the result says where that is, and where
-/// they are at the end. Measurements write into the same classical bits as before.
+/// Without a `layout`, [`SabreRouter`] chooses where the qubits start, and if the error rates
+/// of the device are known, the circuit goes to the qubits where it most likely succeeds. A
+/// `layout` names the qubit of the device for each qubit of the circuit. The result says where
+/// the qubits start, and where they are at the end. Measurements write into the same classical
+/// bits as before.
+///
 /// Interactions of two qubits by less than a millionth of a radian are left out: that
 /// changes the fidelity by 1e-12, while a CX on today's devices has an error of about 1e-3.
 /// ([`NativeGates`] alone leaves out nothing.)
 ///
 /// ```
 /// use rusq_core::QuantumCircuit;
-/// use rusq_transpile::{CouplingMap, TwoQubitGate, for_device};
+/// use rusq_transpile::{CouplingMap, Device, TwoQubitGate, for_device};
 ///
 /// let mut qc = QuantumCircuit::new();
 /// qc.add_register("q", 3);
@@ -65,33 +74,58 @@ impl TranspilerPass for NativeGates {
 /// qc.cx(2, 1);
 /// qc.measure_all();
 /// // On a line, qubit 2 has to be between the others.
-/// let native = for_device(&qc, CouplingMap::linear(3), TwoQubitGate::Cz).unwrap();
+/// let device = Device::new(CouplingMap::linear(3), TwoQubitGate::Cz);
+/// let native = for_device(&qc, &device, None).unwrap();
 /// assert_eq!(native.initial_layout[2], 1);
 /// assert_eq!(native.circuit.count_ops()["cz"], 2);
 /// ```
 pub fn for_device(
     circuit: &QuantumCircuit,
-    coupling_map: CouplingMap,
-    two_qubit: TwoQubitGate,
+    device: &Device,
+    layout: Option<&[usize]>,
 ) -> Result<Routed, RusqError> {
     circuit.validate()?;
     let (circuit, names) = without_swaps(circuit);
     // First to have only gates on one or two qubits, which can be routed; then for the
     // swaps of the router.
-    let circuit = translate(OptimizationPass.run(circuit)?, two_qubit, NEGLIGIBLE);
-    let mut routed = SabreRouter::new(coupling_map).route(&circuit)?;
-    let mut native = translate(routed.circuit, two_qubit, NEGLIGIBLE);
-    // Two-qubit gates that cancel leave gates that can be merged, and so on.
-    loop {
-        let before = native.instructions.len();
-        native = translate(OptimizationPass.run(native)?, two_qubit, NEGLIGIBLE);
-        if native.instructions.len() >= before {
-            break;
+    let circuit = translate(OptimizationPass.run(circuit)?, device.two_qubit, NEGLIGIBLE);
+    let connections = device.working_connections();
+    let mut router = SabreRouter::new(connections.clone());
+    router.layout = layout.map(<[usize]>::to_vec);
+    let mut routed = match &device.errors {
+        None => shorten(router.route(&circuit)?, device.two_qubit)?,
+        Some(errors) => {
+            let routes = router.routes(&circuit, ROUTES)?;
+            let finished: Result<Vec<(f64, Routed)>, RusqError> = routes
+                .into_par_iter()
+                .map(|routed| {
+                    let mut routed = shorten(routed, device.two_qubit)?;
+                    let loss = match layout {
+                        Some(_) => errors.loss_of(&routed.circuit),
+                        None => move_to_best_qubits(&mut routed, errors, &connections),
+                    };
+                    Ok((loss, routed))
+                })
+                .collect();
+            let best = finished?.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
+            best.expect("there is at least one trial").1
         }
-    }
-    routed.circuit = native;
+    };
     routed.final_layout = names.iter().map(|&q| routed.final_layout[q]).collect();
     Ok(routed)
+}
+
+/// Into the gates of the device, again and again: two-qubit gates that cancel leave gates
+/// that can be merged, and so on.
+fn shorten(mut routed: Routed, to: TwoQubitGate) -> Result<Routed, RusqError> {
+    routed.circuit = translate(routed.circuit, to, NEGLIGIBLE);
+    loop {
+        let before = routed.circuit.instructions.len();
+        routed.circuit = translate(OptimizationPass.run(routed.circuit)?, to, NEGLIGIBLE);
+        if routed.circuit.instructions.len() >= before {
+            return Ok(routed);
+        }
+    }
 }
 
 /// Instead of a SWAP, the gates after it act on the other qubit. Also returns which qubit

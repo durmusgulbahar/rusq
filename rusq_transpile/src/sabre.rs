@@ -67,9 +67,19 @@ impl SabreRouter {
 
     /// Like `run`, and says where the qubits are.
     pub fn route(&self, circuit: &QuantumCircuit) -> Result<Routed, RusqError> {
+        let best = self.routes(circuit, 1)?.pop();
+        Ok(best.expect("there is at least one trial"))
+    }
+
+    /// The best results, at most `num` of them, the best first.
+    pub(crate) fn routes(
+        &self,
+        circuit: &QuantumCircuit,
+        num: usize,
+    ) -> Result<Vec<Routed>, RusqError> {
         circuit.validate()?;
         check_size(circuit, &self.coupling_map)?;
-        let device = Device::new(&self.coupling_map);
+        let device = Connections::new(&self.coupling_map);
         let (gates, measurements) = final_measurements(circuit);
         let graph = Graph::new(&gates, circuit.num_qubits, circuit.num_bits)?;
 
@@ -91,6 +101,15 @@ impl SabreRouter {
                 if let Some(&(a, b)) = graph.pairs.iter().find(apart) {
                     return Err(RusqError::NotConnected(layout.v_to_p[a], layout.v_to_p[b]));
                 }
+                // Without swaps all trials are the same.
+                let fits = |&(a, b): &(usize, usize)| {
+                    device.distance(layout.v_to_p[a], layout.v_to_p[b]) == 1
+                };
+                let trials = if graph.pairs.iter().all(fits) {
+                    1
+                } else {
+                    trials
+                };
                 vec![layout; trials]
             }
             None => self.layouts(&graph, &device, circuit.num_qubits, trials)?,
@@ -103,44 +122,39 @@ impl SabreRouter {
                 route(&graph, &device, start.clone(), seed)
             })
             .collect();
-        let best = (0..results.len()).min_by_key(|&k| results[k].cost);
-        let best = best.expect("there is at least one trial");
+        let mut best: Vec<usize> = (0..results.len()).collect();
+        best.sort_by_key(|&k| results[k].cost);
+        best.truncate(num);
 
-        let mut instructions = Vec::with_capacity(circuit.instructions.len());
-        let mut layout = starts[best].clone();
-        write(
-            &results[best].steps,
-            &graph,
-            &gates,
-            &mut layout,
-            &mut instructions,
-        );
-        instructions.extend(
-            measurements
-                .iter()
-                .map(|gate| on_qubits(gate, &layout.v_to_p)),
-        );
-        let mut routed = circuit.clone();
-        routed.instructions = instructions;
-        routed.num_qubits = device.size;
-        routed.registers = vec![Register {
-            name: "q".into(),
-            size: device.size,
-            offset: 0,
-        }];
         let places = |layout: &Layout| layout.v_to_p[..circuit.num_qubits].to_vec();
-        Ok(Routed {
-            circuit: routed,
-            initial_layout: places(&starts[best]),
-            final_layout: places(&layout),
-        })
+        let routed = best.into_iter().map(|k| {
+            let mut out = Vec::with_capacity(circuit.instructions.len());
+            let mut layout = starts[k].clone();
+            write(&results[k].steps, &graph, &gates, &mut layout, &mut out);
+            let last = measurements.iter();
+            out.extend(last.map(|gate| on_qubits(gate, &layout.v_to_p)));
+            let mut routed = circuit.clone();
+            routed.instructions = out;
+            routed.num_qubits = device.size;
+            routed.registers = vec![Register {
+                name: "q".into(),
+                size: device.size,
+                offset: 0,
+            }];
+            Routed {
+                circuit: routed,
+                initial_layout: places(&starts[k]),
+                final_layout: places(&layout),
+            }
+        });
+        Ok(routed.collect())
     }
 
     /// Good places to start from.
     fn layouts(
         &self,
         graph: &Graph,
-        device: &Device,
+        device: &Connections,
         num_qubits: usize,
         trials: usize,
     ) -> Result<Vec<Layout>, RusqError> {
@@ -179,14 +193,14 @@ const ITERATIONS: usize = 16;
 /// The distance of qubits without a connection over any number of others.
 const APART: u32 = u32::MAX;
 
-struct Device {
+struct Connections {
     size: usize,
     neighbors: Vec<Vec<usize>>,
     /// `size` rows of `size` distances.
     distances: Vec<u32>,
 }
 
-impl Device {
+impl Connections {
     fn new(map: &CouplingMap) -> Self {
         let size = map.num_qubits;
         let neighbors: Vec<Vec<usize>> = (0..size).map(|q| map.neighbors(q)).collect();
@@ -233,7 +247,7 @@ impl Layout {
     }
 
     /// Fills up a layout from the user with the qubits that are left.
-    fn given(places: &[usize], num_qubits: usize, device: &Device) -> Result<Self, RusqError> {
+    fn given(places: &[usize], num_qubits: usize, device: &Connections) -> Result<Self, RusqError> {
         let mut free: BTreeSet<usize> = (0..device.size).collect();
         if places.len() != num_qubits || !places.iter().all(|p| free.remove(p)) {
             return Err(RusqError::InvalidLayout(format!(
@@ -408,7 +422,7 @@ impl Graph {
     fn groups(&self, num_qubits: usize) -> Vec<Vec<usize>> {
         let mut map = CouplingMap::new(num_qubits);
         self.pairs.iter().for_each(|&(a, b)| map.add_edge(a, b));
-        connected_groups(&Device::new(&map))
+        connected_groups(&Connections::new(&map))
     }
 }
 
@@ -431,7 +445,7 @@ fn wires(gate: &Gate, num_qubits: usize) -> BTreeSet<usize> {
 // ------------------------------------------------------------------- layouts
 
 /// Groups of qubits that are connected, the largest first.
-fn connected_groups(device: &Device) -> Vec<Vec<usize>> {
+fn connected_groups(device: &Connections) -> Vec<Vec<usize>> {
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for q in 0..device.size {
         match groups
@@ -449,7 +463,7 @@ fn connected_groups(device: &Device) -> Vec<Vec<usize>> {
 /// Places at random, but each group of the circuit in one connected part of the device.
 fn random_layout(
     groups: &[Vec<usize>],
-    device: &Device,
+    device: &Connections,
     rng: &mut StdRng,
 ) -> Result<Layout, RusqError> {
     let mut free = connected_groups(device);
@@ -479,7 +493,7 @@ const MAX_PLACES: usize = 20_000;
 /// Places where every gate can run without a swap, if the search finds them.
 fn perfect_layout(
     graph: &Graph,
-    device: &Device,
+    device: &Connections,
     num_qubits: usize,
     rng: &mut StdRng,
 ) -> Option<Layout> {
@@ -590,7 +604,7 @@ const NUM_LATER: usize = 20;
 const DECAY: f64 = 0.001;
 const DECAY_RESET: usize = 5;
 
-fn route(graph: &Graph, device: &Device, layout: Layout, seed: u64) -> Route {
+fn route(graph: &Graph, device: &Connections, layout: Layout, seed: u64) -> Route {
     let mut search = Search::new(graph, device, layout, seed);
     let start = (0..graph.nodes.len()).filter(|&k| graph.nodes[k].waits_for == 0);
     search.run_nodes(start.collect());
@@ -607,7 +621,7 @@ fn route(graph: &Graph, device: &Device, layout: Layout, seed: u64) -> Route {
 
 struct Search<'a> {
     graph: &'a Graph,
-    device: &'a Device,
+    device: &'a Connections,
     layout: Layout,
     waits_for: Vec<usize>,
     /// Nodes that wait only for their qubits to be connected.
@@ -625,7 +639,7 @@ struct Search<'a> {
 }
 
 impl<'a> Search<'a> {
-    fn new(graph: &'a Graph, device: &'a Device, layout: Layout, seed: u64) -> Self {
+    fn new(graph: &'a Graph, device: &'a Connections, layout: Layout, seed: u64) -> Self {
         Self {
             graph,
             device,
@@ -896,7 +910,7 @@ mod tests {
 
     #[test]
     fn the_shortest_way_out() {
-        let device = Device::new(&CouplingMap::linear(8));
+        let device = Connections::new(&CouplingMap::linear(8));
         let q = VirtualQubit;
         let gates = [Gate::CX(q(0), q(5)), Gate::CX(q(7), q(3))];
         let graph = Graph::new(&gates, 8, 0).unwrap();
@@ -927,7 +941,7 @@ mod tests {
     /// A swap in an `if` is undone at its end, and both count.
     #[test]
     fn cost_of_blocks() {
-        let device = Device::new(&CouplingMap::linear(3));
+        let device = Connections::new(&CouplingMap::linear(3));
         let q = VirtualQubit;
         let cx = |a, b| Gate::CX(q(a), q(b));
         let block = Gate::If {
